@@ -346,10 +346,33 @@ export async function broadcastRealtimeEvent(
   }
 }
 
+export function isTurnstileEnabledForDeployment(): boolean {
+  const secret = process.env.TURNSTILE_SECRET_KEY?.trim();
+  const siteKey = process.env.VITE_TURNSTILE_SITE_KEY?.trim();
+  if (!secret || !siteKey) return false;
+  if (process.env.TURNSTILE_FORCE_ENABLED === 'true') return true;
+  if (process.env.NODE_ENV !== 'production') return false;
+  const appUrlRaw = process.env.APP_URL?.trim();
+  if (appUrlRaw) {
+    try {
+      const host = new URL(appUrlRaw).hostname.toLowerCase();
+      if (host === 'localhost' || host === '127.0.0.1' || host.endsWith('.run.app')) {
+        return false;
+      }
+    } catch {
+      // ignore invalid URL parse
+    }
+  }
+  return true;
+}
+
 export async function verifyTurnstileToken(
   token: string | undefined,
   remoteIp?: string
 ): Promise<{ ok: boolean; reason?: string }> {
+  if (!isTurnstileEnabledForDeployment()) {
+    return { ok: true };
+  }
   const secret = process.env.TURNSTILE_SECRET_KEY?.trim();
   if (!secret) {
     return { ok: true };

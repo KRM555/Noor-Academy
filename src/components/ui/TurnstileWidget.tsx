@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
 declare global {
   interface Window {
@@ -10,7 +10,7 @@ declare global {
           theme?: 'auto' | 'light' | 'dark';
           callback?: (token: string) => void;
           'expired-callback'?: () => void;
-          'error-callback'?: () => void;
+          'error-callback'?: (errorCode?: string) => void;
         }
       ) => string;
       reset: (widgetId?: string) => void;
@@ -30,7 +30,14 @@ function loadTurnstileScript(): Promise<void> {
     const existing = document.querySelector('script[data-turnstile-api="1"]') as HTMLScriptElement | null;
     if (existing) {
       existing.addEventListener('load', () => resolve(), { once: true });
-      existing.addEventListener('error', () => reject(new Error('Failed to load Turnstile script')), { once: true });
+      existing.addEventListener(
+        'error',
+        () => {
+          turnstileScriptPromise = null;
+          reject(new Error('Failed to load Turnstile script'));
+        },
+        { once: true }
+      );
       if (window.turnstile) resolve();
       return;
     }
@@ -41,7 +48,10 @@ function loadTurnstileScript(): Promise<void> {
     script.defer = true;
     script.dataset.turnstileApi = '1';
     script.onload = () => resolve();
-    script.onerror = () => reject(new Error('Failed to load Turnstile script'));
+    script.onerror = () => {
+      turnstileScriptPromise = null;
+      reject(new Error('Failed to load Turnstile script'));
+    };
     document.head.appendChild(script);
   });
 
@@ -61,10 +71,16 @@ export function TurnstileWidget({
   const widgetIdRef = useRef<string | null>(null);
   const onTokenRef = useRef(onToken);
   onTokenRef.current = onToken;
+  const [widgetError, setWidgetError] = useState<string | null>(null);
+  const [retrySeq, setRetrySeq] = useState(0);
 
   useEffect(() => {
-    if (!siteKey) return;
+    if (!siteKey) {
+      setWidgetError(null);
+      return;
+    }
     let active = true;
+    setWidgetError(null);
 
     void loadTurnstileScript()
       .then(() => {
@@ -80,13 +96,30 @@ export function TurnstileWidget({
         widgetIdRef.current = window.turnstile.render(containerRef.current, {
           sitekey: siteKey,
           theme: 'auto',
-          callback: (token: string) => onTokenRef.current(token),
-          'expired-callback': () => onTokenRef.current(null),
-          'error-callback': () => onTokenRef.current(null),
+          callback: (token: string) => {
+            if (!active) return;
+            setWidgetError(null);
+            onTokenRef.current(token);
+          },
+          'expired-callback': () => {
+            if (!active) return;
+            onTokenRef.current(null);
+          },
+          'error-callback': (errorCode?: string) => {
+            if (!active) return;
+            onTokenRef.current(null);
+            setWidgetError(
+              errorCode
+                ? `تعذر تحميل التحقق الأمني (${errorCode})`
+                : 'تعذر تحميل التحقق الأمني، يرجى المحاولة مجدداً'
+            );
+          },
         });
       })
       .catch(() => {
+        if (!active) return;
         onTokenRef.current(null);
+        setWidgetError('تعذر الاتصال بخدمة التحقق الأمني');
       });
 
     return () => {
@@ -100,11 +133,12 @@ export function TurnstileWidget({
         widgetIdRef.current = null;
       }
     };
-  }, [siteKey]);
+  }, [siteKey, retrySeq]);
 
   useEffect(() => {
     if (resetKey === undefined || !siteKey) return;
     onTokenRef.current(null);
+    setWidgetError(null);
     if (widgetIdRef.current && window.turnstile) {
       try {
         window.turnstile.reset(widgetIdRef.current);
@@ -116,5 +150,21 @@ export function TurnstileWidget({
 
   if (!siteKey) return null;
 
-  return <div ref={containerRef} className="flex justify-center py-1 min-h-[65px]" />;
+  return (
+    <div className="space-y-1.5">
+      <div ref={containerRef} className="flex justify-center py-1 min-h-[65px]" />
+      {widgetError && (
+        <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-center text-xs text-amber-700 dark:text-amber-300 space-y-1">
+          <div>{widgetError}</div>
+          <button
+            type="button"
+            onClick={() => setRetrySeq((n) => n + 1)}
+            className="font-bold underline cursor-pointer"
+          >
+            إعادة تحميل التحقق
+          </button>
+        </div>
+      )}
+    </div>
+  );
 }

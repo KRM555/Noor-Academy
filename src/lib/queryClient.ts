@@ -25,6 +25,8 @@ export const queryKeys = {
   notifications: (userId?: string | number) => ['notifications', userId ?? 'anon'] as const,
   studentDashboard: (userId?: string | number) => ['dashboard', 'student', userId ?? 'anon'] as const,
   guardianDashboard: (userId?: string | number) => ['dashboard', 'guardian', userId ?? 'anon'] as const,
+  familyDashboard: (userId?: string | number, role?: string) => ['dashboard', 'family', userId ?? 'anon', role ?? 'family'] as const,
+  adminHonorRoll: ['admin', 'honor-roll'] as const,
   adminSummary: (userId?: string | number) => ['admin', 'summary', userId ?? 'anon'] as const,
   adminList: (
     resource: string,

@@ -16,7 +16,7 @@ import {
   History,
   Settings,
   GraduationCap,
-  KeyRound,
+  Trophy,
   MessageSquare,
 } from 'lucide-react';
 import { QueryClientProvider, useQuery } from '@tanstack/react-query';
@@ -39,16 +39,13 @@ import {
   GamesHubPage,
   InfoStaticPage,
 } from './pages/public/PublicSubpages';
-import { LoginPage, GoogleOAuthCallbackPage } from './pages/auth/LoginPage';
+import { LoginPage } from './pages/auth/LoginPage';
 import { DashboardShell, type NavTab } from './components/dashboard/DashboardShell';
 import { LoadingState } from './components/ui/CommonUI';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 
 const StudentDashboard = lazy(() =>
   import('./pages/dashboard/StudentDashboard').then((m) => ({ default: m.StudentDashboard }))
-);
-const GuardianDashboard = lazy(() =>
-  import('./pages/dashboard/GuardianDashboard').then((m) => ({ default: m.GuardianDashboard }))
 );
 const AdminDashboard = lazy(() =>
   import('./pages/dashboard/AdminDashboard').then((m) => ({ default: m.AdminDashboard }))
@@ -66,21 +63,21 @@ import { OfflineIndicator } from './components/ui/PWAComponents';
 import { useSupabaseRealtime } from './hooks/useSupabaseRealtime';
 
 const ALL_DASHBOARD_TABS: NavTab[] = [
-  // Student & Guardian Tabs
+  // Unified Student & Guardian Portal Tabs (No Billing/Payments)
   { id: 'home', label_ar: 'الرئيسية', label_en: 'Home', icon: Home, allowedRoles: ['student', 'guardian'] },
-  { id: 'lessons', label_ar: 'دروسي واللينكات', label_en: 'My Lessons', icon: BookOpen, allowedRoles: ['student'] },
-  { id: 'schedule', label_ar: 'الجدول', label_en: 'Schedule', icon: Calendar, allowedRoles: ['student'] },
-  { id: 'exams', label_ar: 'الامتحانات', label_en: 'Exams', icon: FileCheck, allowedRoles: ['student', 'admin'] },
-  { id: 'recitations', label_ar: 'التسميع والتقييم', label_en: 'Recitations', icon: ClipboardList, allowedRoles: ['student'] },
-  { id: 'games', label_ar: 'الألعاب', label_en: 'Games', icon: Gamepad2, allowedRoles: ['student', 'admin'] },
+  { id: 'lessons', label_ar: 'الدروس واللينكات', label_en: 'Lessons & Links', icon: BookOpen, allowedRoles: ['student', 'guardian'] },
+  { id: 'schedule', label_ar: 'الجدول', label_en: 'Schedule', icon: Calendar, allowedRoles: ['student', 'guardian'] },
+  { id: 'exams', label_ar: 'الامتحانات', label_en: 'Exams', icon: FileCheck, allowedRoles: ['student', 'guardian', 'admin'] },
+  { id: 'recitations', label_ar: 'التسميع والتقييم', label_en: 'Recitations & Reviews', icon: ClipboardList, allowedRoles: ['student', 'guardian'] },
+  { id: 'games', label_ar: 'الألعاب', label_en: 'Games', icon: Gamepad2, allowedRoles: ['student', 'guardian', 'admin'] },
   { id: 'certificates', label_ar: 'الشهادات', label_en: 'Certificates', icon: Award, allowedRoles: ['student', 'guardian', 'admin'] },
-  { id: 'announcements', label_ar: 'الإعلانات', label_en: 'Announcements', icon: Megaphone, allowedRoles: ['student', 'admin'] },
-  { id: 'profile', label_ar: 'ملفي', label_en: 'My Profile', icon: User, allowedRoles: ['student'] },
-  { id: 'account', label_ar: 'حسابي والأمان', label_en: 'Account & Security', icon: KeyRound, allowedRoles: ['guardian'] },
+  { id: 'announcements', label_ar: 'الإعلانات', label_en: 'Announcements', icon: Megaphone, allowedRoles: ['student', 'guardian', 'admin'] },
+  { id: 'profile', label_ar: 'الملف الشخصي والصور', label_en: 'Profile & Photos', icon: User, allowedRoles: ['student', 'guardian'] },
 
   // Academic Management Tabs (Admin)
   { id: 'courses', label_ar: 'الكورسات', label_en: 'Courses', icon: BookOpen, allowedRoles: ['admin'] },
   { id: 'students', label_ar: 'الطلاب', label_en: 'Students', icon: Users, allowedRoles: ['admin'] },
+  { id: 'honors', label_ar: 'لوحة الشرف', label_en: 'Honor Roll', icon: Trophy, allowedRoles: ['admin'] },
   { id: 'payroll', label_ar: 'المرتبات', label_en: 'Payroll', icon: Wallet, allowedRoles: ['admin'] },
 
   // Admin Tabs (strictly admin)
@@ -98,6 +95,7 @@ const ADMIN_TAB_ORDER = [
   'admissions',
   'courses',
   'students',
+  'honors',
   'teachers',
   'exams',
   'certificates',
@@ -164,16 +162,10 @@ function RouterContent() {
 
   useEffect(() => {
     if (!isDashboardRoute || !user?.id) return;
-    if (user.role === 'student') {
+    if (user.role === 'student' || user.role === 'guardian') {
       void queryClient.prefetchQuery({
-        queryKey: queryKeys.studentDashboard(user.id),
-        queryFn: () => apiFetch('/api/student/dashboard'),
-        staleTime: 60 * 1000,
-      });
-    } else if (user.role === 'guardian') {
-      void queryClient.prefetchQuery({
-        queryKey: queryKeys.guardianDashboard(user.id),
-        queryFn: () => apiFetch('/api/guardian/dashboard'),
+        queryKey: queryKeys.familyDashboard(user.id, user.role),
+        queryFn: () => apiFetch('/api/family/dashboard'),
         staleTime: 60 * 1000,
       });
     }
@@ -408,10 +400,9 @@ function RouterContent() {
         onNavigatePublic={navigate}
       >
         <Suspense fallback={<LoadingState variant="dashboard" />}>
-          {user.role === 'student' && (
+          {(user.role === 'student' || user.role === 'guardian') && (
             <StudentDashboard activeTab={requestedTab} onLaunchGame={launchGame} />
           )}
-          {user.role === 'guardian' && <GuardianDashboard activeTab={requestedTab} />}
           {user.role === 'admin' && (
             <AdminDashboard activeTab={requestedTab} onLaunchGame={launchGame} />
           )}
@@ -441,8 +432,6 @@ function RouterContent() {
     '/legal/privacy',
     '/legal/refund',
     '/login',
-    '/auth/google-callback',
-    '/auth/google-callback/',
   ]);
   const isKnownPublicRoute = knownStaticPaths.has(path) || Boolean(courseMatch) || Boolean(teacherMatch);
 
@@ -549,10 +538,6 @@ function RouterContent() {
           }}
           onNavigateAdmission={() => navigate('/apply')}
         />
-      )}
-
-      {(path === '/auth/google-callback' || path === '/auth/google-callback/') && (
-        <GoogleOAuthCallbackPage />
       )}
 
       {!isKnownPublicRoute && (

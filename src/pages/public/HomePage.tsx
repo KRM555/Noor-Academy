@@ -20,6 +20,10 @@ import {
   Send,
   Trash2,
   LogIn,
+  GraduationCap,
+  Trophy,
+  MessageCircle,
+  Check,
 } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import { apiFetch } from '../../lib/api';
@@ -30,9 +34,11 @@ import type {
   CommunityComment,
   PublicOverview,
   SuggestionCategory,
+  Teacher,
 } from '../../types';
 import { Card, PrimaryButton, SecondaryButton, ResilientImage } from '../../components/ui/CommonUI';
 import { FadeUp, AnimatedCounter } from '../../components/ui/MotionPrimitives';
+import { TeacherAvatar, TrialBookingModal } from '../../components/public/TeacherVisuals';
 import {
   formatRoleLabel,
   formatSuggestionCategory,
@@ -133,6 +139,14 @@ export function HomePage({
   const [sugTitle, setSugTitle] = useState('');
   const [sugDesc, setSugDesc] = useState('');
   const [postingSug, setPostingSug] = useState(false);
+
+  // Free Trial Booking Modal & 3-Step Poll State
+  const [trialTeacher, setTrialTeacher] = useState<Teacher | null>(null);
+  const [pollStep, setPollStep] = useState<0 | 1 | 2>(0);
+  const [pollRatings, setPollRatings] = useState({ teaching: 0, platform: 0, communication: 0 });
+  const [pollNote, setPollNote] = useState('');
+  const [pollSubmitting, setPollSubmitting] = useState(false);
+  const [pollSubmitted, setPollSubmitted] = useState(false);
 
   const { data: commentsData } = useQuery({
     queryKey: queryKeys.publicComments,
@@ -283,8 +297,36 @@ export function HomePage({
 
   const featuredCourses = overview?.courses || [];
   const teachers = overview?.teachers || [];
+  const honorRoll = overview?.honorRoll || [];
+  const topAchievers = honorRoll.filter((h) => h.category === 'top_achiever');
+  const monthlyStars = honorRoll.filter((h) => h.category === 'monthly_star');
   const communityComments = commentsData?.comments || [];
   const suggestions = suggestionsData?.suggestions || [];
+
+  const handlePollSubmit = async () => {
+    if (!pollRatings.teaching || !pollRatings.platform || !pollRatings.communication) {
+      toast(lang === 'ar' ? 'يرجى اختيار التقييم بالنجوم للمتابعة' : 'Please select a star rating', 'error');
+      return;
+    }
+    setPollSubmitting(true);
+    try {
+      await apiFetch('/api/public/poll', {
+        method: 'POST',
+        body: JSON.stringify({
+          teaching_rating: pollRatings.teaching,
+          platform_rating: pollRatings.platform,
+          communication_rating: pollRatings.communication,
+          notes: pollNote.trim(),
+        }),
+      });
+      setPollSubmitted(true);
+      toast(lang === 'ar' ? 'شكراً لمشاركتك رأيك! تم استلام التقييم بنجاح.' : 'Thank you for sharing your feedback!', 'success');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Unable to submit poll', 'error');
+    } finally {
+      setPollSubmitting(false);
+    }
+  };
 
   return (
     <div>
@@ -566,6 +608,98 @@ export function HomePage({
         </div>
       </section>
 
+      {/* 5B. EDUCATIONAL TRACKS SHOWCASE (مساراتنا التعليمية) */}
+      <section className="max-w-7xl mx-auto px-4 sm:px-6 pb-8 space-y-8">
+        <div className="text-center space-y-2 max-w-2xl mx-auto">
+          <div className="text-xs font-bold text-[#0F766E] dark:text-[#2DD4BF]">
+            {lang === 'ar' ? 'برامجنا التعليمية المتدرجة' : 'Structured Academic Pathways'}
+          </div>
+          <h2 className="text-2xl sm:text-3xl font-extrabold">
+            {lang === 'ar' ? 'مساراتنا التعليمية لكل مرحلة' : 'Educational Tracks for Every Stage'}
+          </h2>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+          {[
+            {
+              title_ar: 'المرحلة التأسيسية والابتدائية',
+              title_en: 'Foundation & Primary Stage',
+              sub_ar: 'تأسيس متين في القراءة والقرآن والرياضيات للأطفال',
+              sub_en: 'Solid foundation in reading, Quran, and core academics',
+              items_ar: [
+                'تأسيس قرآني ونور البيان وحفظ جزء عمّ',
+                'تأسيس الرياضيات والعلوم بأسلوب مبسط',
+                'إتقان القراءة والكتابة العربية والإملاء',
+                'مقدمة تفاعلية في اللغة الإنجليزية',
+              ],
+              items_en: [
+                'Noor Al-Bayan reading & Juz Amma memorization',
+                'Foundational math & science concepts',
+                'Arabic reading, writing, and dictation fluency',
+                'Interactive English language foundations',
+              ],
+            },
+            {
+              title_ar: 'المرحلة المتوسطة',
+              title_en: 'Middle & Preparatory Stage',
+              sub_ar: 'تعمق أكاديمي وتثبيت الحفظ وبناء مهارات التحليل',
+              sub_en: 'Academic depth, Quranic mastery, and analytical skills',
+              items_ar: [
+                'حفظ أجزاء متعددة مع أحكام التجويد العملية',
+                'شرح مناهج الرياضيات والجبر والهندسة',
+                'تبسيط العلوم والأحياء والكيمياء',
+                'تقوية النحو والبلاغة واللغة الإنجليزية',
+              ],
+              items_en: [
+                'Multi-Juz memorization with applied Tajweed',
+                'Algebra, geometry & problem-solving mastery',
+                'Structured science, biology & chemistry lessons',
+                'Arabic grammar & English fluency development',
+              ],
+            },
+            {
+              title_ar: 'المرحلة الثانوية والإتقان',
+              title_en: 'High School & Mastery Track',
+              sub_ar: 'استعداد كامل للاختبارات وإتقان الحفظ واللغات',
+              sub_en: 'Focused exam readiness and full mastery',
+              items_ar: [
+                'إتمام حفظ القرآن الكريم ومراجعة المتشابهات',
+                'تحضير مكثف لاختبارات المرحلة الثانوية',
+                'متابعة دقيقة للمسارات العلمية والأدبية',
+                'تأهيل اختبارات القدرات والتحصيل الدراسي',
+              ],
+              items_en: [
+                'Complete Quran memorization & Mutashabihat review',
+                'Intensive high school exam preparation',
+                'Dedicated science & humanities curriculum support',
+                'Aptitude and academic achievement coaching',
+              ],
+            },
+          ].map((track, idx) => (
+            <Card key={idx} className="overflow-hidden flex flex-col justify-between bg-white dark:bg-[#0F213E]">
+              <div className="p-6 border-b border-[#EFEAD8] dark:border-[#1D355B] bg-[#FAF8F3] dark:bg-[#13284A] space-y-1.5 text-center">
+                <div className="text-xs font-mono-tabular font-bold text-[#C98A1E]">0{idx + 1}</div>
+                <h3 className="text-lg font-extrabold">{lang === 'ar' ? track.title_ar : track.title_en}</h3>
+                <p className="text-xs text-slate-600 dark:text-slate-300">{lang === 'ar' ? track.sub_ar : track.sub_en}</p>
+              </div>
+              <div className="p-6 space-y-4 flex-1 flex flex-col justify-between">
+                <ul className="space-y-2.5 text-xs sm:text-sm text-[#0F213E] dark:text-[#F8F5EC]">
+                  {(lang === 'ar' ? track.items_ar : track.items_en).map((pt, pIdx) => (
+                    <li key={pIdx} className="flex items-start gap-2">
+                      <Check className="w-4 h-4 text-[#0F766E] dark:text-[#2DD4BF] shrink-0 mt-0.5" />
+                      <span>{pt}</span>
+                    </li>
+                  ))}
+                </ul>
+                <PrimaryButton onClick={() => onNavigate('/apply')} className="w-full text-xs whitespace-nowrap">
+                  {lang === 'ar' ? 'سجّل اهتمامك' : 'Register Interest'}
+                </PrimaryButton>
+              </div>
+            </Card>
+          ))}
+        </div>
+      </section>
+
       {/* 6. PARENTS & GUARDIANS SECTION (قسم أولياء الأمور) */}
       <section className="bg-[#F2EFE6] dark:bg-[#0D1C36] border-y border-[#E5DEC9] dark:border-[#233C63] py-16">
         <div className="max-w-7xl mx-auto px-4 sm:px-6">
@@ -624,7 +758,140 @@ export function HomePage({
         </div>
       </section>
 
-      {/* 7. TEACHERS SHOWCASE */}
+      {/* 7. HONOR ROLL BOARDS (تظهر فقط عند إضافة طلاب متميزين من لوحة المدير) */}
+      {(topAchievers.length > 0 || monthlyStars.length > 0) && (
+        <section className="max-w-7xl mx-auto px-4 sm:px-6 pt-14 space-y-8">
+          {topAchievers.length > 0 && (
+            <Card className="p-6 sm:p-8 bg-[#FFFDF7] dark:bg-[#0D1C36] border border-[#C98A1E]/40 space-y-5">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <Trophy className="w-6 h-6 text-[#C98A1E]" />
+                  <h2 className="text-xl sm:text-2xl font-extrabold">
+                    {lang === 'ar' ? 'لوحة شرف الأوائل' : 'Top Achievers Honor Roll'}
+                  </h2>
+                </div>
+                <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                  {lang === 'ar' ? 'تكريم معتمد من الإدارة' : 'Director Certified'}
+                </span>
+              </div>
+
+              <div className="space-y-3">
+                {topAchievers.map((entry) => (
+                  <div
+                    key={entry.id}
+                    className="p-4 rounded-2xl bg-white dark:bg-[#0F213E] border border-[#E5DEC9] dark:border-[#233C63] flex flex-wrap items-center justify-between gap-4"
+                  >
+                    <div className="flex items-center gap-3.5">
+                      <span className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#C98A1E] to-[#E5A93B] text-white font-mono-tabular font-extrabold text-sm flex items-center justify-center shrink-0">
+                        {entry.rank_order}
+                      </span>
+                      <span className="w-12 h-12 rounded-full overflow-hidden border-2 border-[#C98A1E] bg-[#0F766E] flex items-center justify-center shrink-0">
+                        {entry.show_photo && entry.photo_url ? (
+                          <img
+                            src={entry.photo_url}
+                            alt={entry.student_name_ar}
+                            loading="lazy"
+                            decoding="async"
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <GraduationCap className="w-6 h-6 text-[#FBBF24]" />
+                        )}
+                      </span>
+                      <div className="space-y-0.5">
+                        <div className="font-extrabold text-base text-[#0F213E] dark:text-[#F8F5EC]">
+                          {lang === 'ar' ? entry.student_name_ar : entry.student_name_en || entry.student_name_ar}
+                        </div>
+                        <div className="text-xs text-[#0F766E] dark:text-[#2DD4BF] font-semibold">
+                          {[entry.stage_label, entry.subject_label].filter(Boolean).join(' · ')}
+                        </div>
+                      </div>
+                    </div>
+
+                    {(entry.score_label || entry.badge_label) && (
+                      <div className="px-4 py-1.5 rounded-xl bg-gradient-to-r from-[#0F766E] to-[#C98A1E] text-white font-mono-tabular font-extrabold text-xs whitespace-nowrap">
+                        {entry.score_label || entry.badge_label}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </Card>
+          )}
+
+          {monthlyStars.length > 0 && (
+            <Card className="p-6 sm:p-8 bg-[#FFFDF7] dark:bg-[#0D1C36] border border-[#C98A1E]/40 space-y-6">
+              <div className="flex items-center justify-center gap-2.5 text-center">
+                <Star className="w-6 h-6 text-[#C98A1E] fill-[#C98A1E]" />
+                <h2 className="text-xl sm:text-2xl font-extrabold text-[#0F766E] dark:text-[#2DD4BF]">
+                  {monthlyStars[0]?.month_label
+                    ? lang === 'ar'
+                      ? `لوحة شرف نجوم ${monthlyStars[0].month_label}`
+                      : `Stars of ${monthlyStars[0].month_label}`
+                    : lang === 'ar'
+                    ? 'لوحة شرف نجوم الشهر'
+                    : 'Monthly Stars Honor Roll'}
+                </h2>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+                {monthlyStars.map((entry) => (
+                  <Card
+                    key={entry.id}
+                    className="p-5 bg-white dark:bg-[#0F213E] border border-[#C98A1E]/35 text-center flex flex-col items-center justify-between space-y-3"
+                  >
+                    <div className="relative">
+                      <div className="w-20 h-20 rounded-full overflow-hidden border-2 border-[#C98A1E] bg-[#0F766E] flex items-center justify-center">
+                        {entry.show_photo && entry.photo_url ? (
+                          <img
+                            src={entry.photo_url}
+                            alt={entry.student_name_ar}
+                            loading="lazy"
+                            decoding="async"
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <GraduationCap className="w-9 h-9 text-[#FBBF24]" />
+                        )}
+                      </div>
+                      <span className="absolute -bottom-1 -end-1 w-6 h-6 rounded-full bg-[#C98A1E] text-white font-mono-tabular font-extrabold text-[11px] flex items-center justify-center border-2 border-white dark:border-[#0F213E]">
+                        {entry.rank_order}
+                      </span>
+                    </div>
+
+                    <div className="space-y-1 text-xs">
+                      <h3 className="font-extrabold text-sm text-[#0F766E] dark:text-[#2DD4BF]">
+                        {lang === 'ar' ? entry.student_name_ar : entry.student_name_en || entry.student_name_ar}
+                      </h3>
+                      {entry.age ? (
+                        <div className="text-slate-500 dark:text-slate-400 tabular-nums">
+                          {lang === 'ar' ? `العمر: ${entry.age}` : `Age: ${entry.age}`}
+                        </div>
+                      ) : null}
+                      {entry.stage_label && (
+                        <div className="font-bold text-[#0F213E] dark:text-[#F8F5EC]">{entry.stage_label}</div>
+                      )}
+                      {entry.subject_label && (
+                        <div className="text-slate-600 dark:text-slate-300">
+                          {lang === 'ar' ? `التميز: ${entry.subject_label}` : `Subject: ${entry.subject_label}`}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="px-4 py-1 rounded-xl bg-[#C98A1E] text-white text-xs font-extrabold whitespace-nowrap">
+                      {entry.badge_label || entry.score_label || (lang === 'ar' ? 'امتياز' : 'Excellence')}
+                    </div>
+                  </Card>
+                ))}
+              </div>
+            </Card>
+          )}
+        </section>
+      )}
+
+      {/* 8. TEACHERS SHOWCASE */}
       <section className="max-w-7xl mx-auto px-4 sm:px-6 py-12 space-y-8">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
           <div className="space-y-2 max-w-2xl">
@@ -651,36 +918,52 @@ export function HomePage({
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
             {teachers.map((teacher, idx) => (
               <FadeUp key={teacher.id} delay={idx * 0.08}>
-                <Card className="overflow-hidden flex flex-col h-full">
-                  <div className="aspect-[4/3] bg-[#F2EFE6] dark:bg-[#13284A] overflow-hidden">
-                    <ResilientImage
-                      src={teacher.avatar_url}
-                      alt={tField(teacher as unknown as Record<string, unknown>, 'name', lang)}
-                      className="w-full h-full object-cover object-top"
-                      fallbackTitle={tField(teacher as unknown as Record<string, unknown>, 'name', lang)}
+                <Card className="overflow-hidden flex flex-col h-full bg-white dark:bg-[#0F213E]">
+                  <div className="pt-7 pb-5 px-6 bg-[#FAF8F3] dark:bg-[#13284A] border-b border-[#EFEAD8] dark:border-[#1D355B] text-center space-y-3">
+                    <TeacherAvatar
+                      avatarUrl={teacher.avatar_url}
+                      name={tField(teacher as unknown as Record<string, unknown>, 'name', lang)}
+                      size="md"
                     />
-                  </div>
-                  <div className="p-5 space-y-2.5 flex-1 flex flex-col justify-between">
-                    <div className="space-y-2">
-                      <div className="text-xs font-semibold text-[#0F766E] dark:text-[#2DD4BF]">
-                        {tField(teacher as unknown as Record<string, unknown>, 'specialty', lang)}
-                      </div>
-                      <h3 className="text-lg font-bold">
+                    <div className="space-y-1">
+                      <h3 className="text-lg font-extrabold">
                         {tField(teacher as unknown as Record<string, unknown>, 'name', lang)}
                       </h3>
-                      <p className="text-xs text-slate-500 dark:text-slate-400">
-                        {tField(teacher as unknown as Record<string, unknown>, 'qualifications', lang)}
-                      </p>
-                      <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed line-clamp-2">
-                        {tField(teacher as unknown as Record<string, unknown>, 'bio', lang)}
-                      </p>
+                      <div className="text-xs font-bold text-[#0F766E] dark:text-[#2DD4BF]">
+                        {tField(teacher as unknown as Record<string, unknown>, 'specialty', lang)}
+                      </div>
                     </div>
-                    <button
-                      onClick={() => onNavigate(`/teachers/${teacher.id}`)}
-                      className="mt-3 text-xs font-bold text-[#C98A1E] hover:underline text-start cursor-pointer"
-                    >
-                      {lang === 'ar' ? 'عرض السيرة والدورات ←' : 'View Profile & Courses →'}
-                    </button>
+                  </div>
+                  <div className="p-5 space-y-4 flex-1 flex flex-col justify-between">
+                    <div className="space-y-2 text-center">
+                      {tField(teacher as unknown as Record<string, unknown>, 'qualifications', lang) && (
+                        <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                          {tField(teacher as unknown as Record<string, unknown>, 'qualifications', lang)}
+                        </p>
+                      )}
+                      {tField(teacher as unknown as Record<string, unknown>, 'bio', lang) && (
+                        <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed line-clamp-2">
+                          {tField(teacher as unknown as Record<string, unknown>, 'bio', lang)}
+                        </p>
+                      )}
+                    </div>
+                    <div className="space-y-2 pt-2">
+                      <PrimaryButton
+                        type="button"
+                        onClick={() => setTrialTeacher(teacher)}
+                        className="w-full text-xs whitespace-nowrap"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" />
+                        <span>{lang === 'ar' ? 'اطلب حصة تجريبية مجانية' : 'Request Free Trial Lesson'}</span>
+                      </PrimaryButton>
+                      <button
+                        type="button"
+                        onClick={() => onNavigate(`/teachers/${teacher.id}`)}
+                        className="w-full text-xs font-bold text-[#C98A1E] hover:underline text-center cursor-pointer py-1"
+                      >
+                        {lang === 'ar' ? 'عرض السيرة والدورات ←' : 'View Profile & Courses →'}
+                      </button>
+                    </div>
                   </div>
                 </Card>
               </FadeUp>
@@ -1035,6 +1318,147 @@ export function HomePage({
         </div>
       </section>
 
+      {/* 10C. INTERACTIVE 3-STEP QUICK POLL (استطلاع رأي تفاعلي) */}
+      <section className="max-w-3xl mx-auto px-4 sm:px-6 pt-14 space-y-6">
+        <div className="text-center space-y-2">
+          <div className="text-xs font-bold text-[#0F766E] dark:text-[#2DD4BF]">
+            {lang === 'ar' ? 'استطلاع الرأي السريع' : 'Quick Satisfaction Poll'}
+          </div>
+          <h2 className="text-2xl sm:text-3xl font-extrabold">
+            {lang === 'ar' ? 'شاركنا رأيك في أكاديمية نور وبيان' : 'Share Your Feedback With Us'}
+          </h2>
+          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+            {lang === 'ar' ? 'ثلاث خطوات سريعة تساعدنا على تقديم تجربة تعليمية أفضل.' : 'Three quick steps to help us improve your experience.'}
+          </p>
+        </div>
+
+        <div className="flex items-center justify-center gap-2">
+          {[0, 1, 2].map((stepIdx) => (
+            <div
+              key={stepIdx}
+              className={`h-1.5 w-16 rounded-full transition-colors ${
+                pollSubmitted || pollStep >= stepIdx
+                  ? 'bg-[#0F766E] dark:bg-[#2DD4BF]'
+                  : 'bg-[#E5DEC9] dark:bg-[#233C63]'
+              }`}
+            />
+          ))}
+        </div>
+
+        <Card className="p-6 sm:p-8 text-center space-y-5 bg-white dark:bg-[#0F213E]">
+          {pollSubmitted ? (
+            <div className="space-y-3 py-2">
+              <CheckCircle2 className="w-10 h-10 text-[#0F766E] dark:text-[#2DD4BF] mx-auto" />
+              <h3 className="text-lg font-extrabold">
+                {lang === 'ar' ? 'شكراً لك! تم استلام تقييمك بنجاح' : 'Thank You! Feedback Recorded'}
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {lang === 'ar' ? 'نقدّر مساهمتك المستمرة في الارتقاء بجودة التعليم.' : 'We appreciate your help in advancing our teaching quality.'}
+              </p>
+            </div>
+          ) : (
+            (() => {
+              const stepConfigs = [
+                {
+                  key: 'teaching' as const,
+                  q_ar: 'كيف تقيّم جودة التدريس والاهتمام بالطلاب في الأكاديمية؟',
+                  q_en: 'How do you rate our teaching quality and student care?',
+                },
+                {
+                  key: 'platform' as const,
+                  q_ar: 'كيف تقيّم سهولة استخدام المنصة ومتابعة الدروس والاختبارات؟',
+                  q_en: 'How easy is it to use the platform for lessons and exams?',
+                },
+                {
+                  key: 'communication' as const,
+                  q_ar: 'كيف تقيّم سرعة التواصل مع الإدارة والمتابعة عبر واتساب؟',
+                  q_en: 'How satisfied are you with academy communication?',
+                },
+              ];
+              const current = stepConfigs[pollStep];
+              const currentVal = pollRatings[current.key];
+              return (
+                <>
+                  <h3 className="text-base sm:text-lg font-extrabold">
+                    {lang === 'ar' ? current.q_ar : current.q_en}
+                  </h3>
+                  <div className="flex items-center justify-center gap-3" role="radiogroup" aria-label={lang === 'ar' ? current.q_ar : current.q_en}>
+                    {[1, 2, 3, 4, 5].map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        onClick={() => setPollRatings((prev) => ({ ...prev, [current.key]: n }))}
+                        className="p-1.5 cursor-pointer transition-transform hover:scale-110"
+                        aria-label={`${n} / 5`}
+                      >
+                        <Star
+                          className={`w-8 h-8 ${
+                            n <= currentVal
+                              ? 'fill-[#C98A1E] text-[#C98A1E]'
+                              : 'text-slate-300 dark:text-slate-600'
+                          }`}
+                        />
+                      </button>
+                    ))}
+                  </div>
+
+                  {pollStep === 2 && (
+                    <textarea
+                      rows={2}
+                      maxLength={600}
+                      value={pollNote}
+                      onChange={(e) => setPollNote(e.target.value)}
+                      placeholder={lang === 'ar' ? 'ملاحظات إضافية تود مشاركتها معنا (اختياري)...' : 'Optional note for our team...'}
+                      className="w-full rounded-xl border border-[#D6CDB4] dark:border-[#294A7D] bg-[#FAF8F3] dark:bg-[#091529] px-3.5 py-2.5 text-sm"
+                    />
+                  )}
+
+                  <div className="flex items-center justify-center gap-3 pt-1">
+                    {pollStep > 0 && (
+                      <SecondaryButton
+                        type="button"
+                        onClick={() => setPollStep((s) => (s > 0 ? ((s - 1) as 0 | 1 | 2) : 0))}
+                        className="text-xs whitespace-nowrap"
+                      >
+                        {lang === 'ar' ? 'السابق' : 'Previous'}
+                      </SecondaryButton>
+                    )}
+                    {pollStep < 2 ? (
+                      <PrimaryButton
+                        type="button"
+                        disabled={!currentVal}
+                        onClick={() => {
+                          if (!currentVal) return;
+                          setPollStep((s) => (s < 2 ? ((s + 1) as 0 | 1 | 2) : 2));
+                        }}
+                        className="text-xs whitespace-nowrap"
+                      >
+                        {lang === 'ar' ? 'التالي' : 'Next'}
+                      </PrimaryButton>
+                    ) : (
+                      <PrimaryButton
+                        type="button"
+                        disabled={!currentVal || pollSubmitting}
+                        onClick={() => void handlePollSubmit()}
+                        className="text-xs whitespace-nowrap"
+                      >
+                        {pollSubmitting
+                          ? lang === 'ar'
+                            ? 'جاري الإرسال...'
+                            : 'Sending...'
+                          : lang === 'ar'
+                          ? 'إرسال التقييم'
+                          : 'Submit Rating'}
+                      </PrimaryButton>
+                    )}
+                  </div>
+                </>
+              );
+            })()
+          )}
+        </Card>
+      </section>
+
       {/* 11. FAQ ACCORDION */}
       <section className="max-w-4xl mx-auto px-4 sm:px-6 py-12 space-y-6">
         <h2 className="text-2xl sm:text-3xl font-extrabold text-center">{t.faqTitle}</h2>
@@ -1078,7 +1502,7 @@ export function HomePage({
                 : 'We teach with passion.. We nurture with excellence.. And we build a bright future.'}
             </p>
             <div className="flex flex-wrap items-center gap-4 pt-1 text-xs text-teal-300 font-semibold">
-              <span className="inline-flex items-center gap-1"><CheckCircle2 className="w-3.5 h-3.5" /> {lang === 'ar' ? 'ضمان استرداد 14 يوماً' : '14-Day Refund Guarantee'}</span>
+              <span className="inline-flex items-center gap-1"><CheckCircle2 className="w-3.5 h-3.5" /> {lang === 'ar' ? 'حصص تجريبية مجانية' : 'Free Trial Sessions'}</span>
               <span className="inline-flex items-center gap-1"><Award className="w-3.5 h-3.5" /> {lang === 'ar' ? 'شهادات موثقة برقم تحقق' : 'Verified Certificates'}</span>
               <span className="inline-flex items-center gap-1"><BookOpen className="w-3.5 h-3.5" /> {lang === 'ar' ? 'تقارير أسبوعية للأهل' : 'Weekly Parent Reports'}</span>
             </div>
@@ -1089,6 +1513,8 @@ export function HomePage({
           </div>
         </Card>
       </section>
+
+      <TrialBookingModal teacher={trialTeacher} onClose={() => setTrialTeacher(null)} />
     </div>
   );
 }

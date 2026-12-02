@@ -115,6 +115,31 @@ export interface NotificationItem {
   created_at: string;
 }
 
+export interface HonorRollItem {
+  id: string;
+  student_id: number;
+  category: 'top_achiever' | 'monthly_star';
+  rank_order: number;
+  student_name_ar: string;
+  student_name_en: string;
+  age: number | null;
+  score_label: string;
+  stage_label: string;
+  subject_label: string;
+  badge_label: string;
+  month_label: string;
+  show_photo: boolean;
+  is_active?: boolean;
+  photo_url: string | null;
+}
+
+export interface StudentHonorPrivacy {
+  honor_roll_consent: boolean;
+  honor_roll_show_photo: boolean;
+  honor_roll_display_mode: 'first_name' | 'full_name';
+  updated_at?: string | null;
+}
+
 export interface PublicOverview {
   stats: {
     students: number;
@@ -127,6 +152,7 @@ export interface PublicOverview {
   levels: Level[];
   games: GameItem[];
   testimonials: Testimonial[];
+  honorRoll?: HonorRollItem[];
   legal: LegalDocument[];
 }
 

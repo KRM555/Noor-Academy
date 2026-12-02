@@ -54,7 +54,7 @@ export default defineConfig(() => {
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-          globIgnores: ['**/vendor-three*', '**/vendor-pdf*', '**/vendor-charts*'],
+          globIgnores: ['**/vendor-three*', '**/vendor-pdf*', '**/vendor-charts*', '**/assets/aistudio/**'],
           maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
           navigateFallbackDenylist: [/^\/api(?:\/|$)/, /^\/auth\//, /^\/robots\.txt$/, /^\/sitemap\.xml$/],
           runtimeCaching: [

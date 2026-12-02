@@ -1156,8 +1156,3 @@ ALTER TABLE public.teachers
   ADD COLUMN IF NOT EXISTS phone TEXT NOT NULL DEFAULT '';
 
 REVOKE SELECT ON public.teachers FROM PUBLIC, anon, authenticated;
-GRANT SELECT (
-  id, profile_id, name_ar, name_en, bio_ar, bio_en,
-  qualifications_ar, qualifications_en, specialty_ar, specialty_en,
-  avatar_url, hourly_rate, is_public, created_at, deleted_at
-) ON public.teachers TO anon, authenticated;

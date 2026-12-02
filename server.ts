@@ -20,6 +20,7 @@ import {
   requestSupabasePasswordReset,
   requestSupabaseSignupConfirmation,
   broadcastRealtimeEvent,
+  isTurnstileEnabledForDeployment,
   verifyTurnstileToken,
 } from './server/supabaseClient.ts';
 import { AppError, asyncHandler, apiNotFoundHandler, globalErrorHandler } from './server/errorHandler.ts';
@@ -61,7 +62,30 @@ import {
   saveTeacherPhone,
   listTeacherPhones,
   deleteTeacherPhone,
+  saveStudentPhotoMeta,
+  getStudentPhotoMeta,
+  listStudentPhotoMetas,
+  uploadStudentPhotoFile,
+  removeStudentPhotoFile,
+  readStudentPhotoFile,
+  deleteStudentPhotoCascade,
+  listHonorRoll,
+  getHonorRollEntry,
+  saveHonorRollEntry,
+  deleteHonorRollEntry,
+  deleteHonorRollForStudent,
+  getStudentCodeAuth,
+  listStudentCodeAuths,
+  saveStudentCodeAuth,
+  deleteStudentCodeAuth,
+  getStudentPrivacy,
+  listStudentPrivacies,
+  saveStudentPrivacy,
+  deleteStudentPrivacy,
+  savePollResponse,
   type LessonMetaRecord,
+  type HonorRollRecord,
+  type StudentPrivacyRecord,
 } from './server/applicationVault.ts';
 import {
   getExamVaultConfig,
@@ -168,7 +192,7 @@ const parsedTrustProxyHops = Number.parseInt(String(process.env.TRUST_PROXY_HOPS
 const TRUST_PROXY_HOPS = Number.isInteger(parsedTrustProxyHops) && parsedTrustProxyHops >= 0 ? parsedTrustProxyHops : 1;
 app.set('trust proxy', TRUST_PROXY_HOPS);
 app.disable('x-powered-by');
-const UPLOAD_JSON_SUFFIXES = ['/upload-material', '/question-file', '/submit-file', '/grade', '/cover'];
+const UPLOAD_JSON_SUFFIXES = ['/upload-material', '/question-file', '/submit-file', '/grade', '/cover', '/photo'];
 const defaultJsonParser = express.json({ limit: '256kb' });
 const inFlightQuizSubmits = new Set<string>();
 app.use((req, res, next) => {
@@ -302,7 +326,7 @@ app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
-  const turnstileEnabled = Boolean(process.env.TURNSTILE_SECRET_KEY && process.env.VITE_TURNSTILE_SITE_KEY);
+  const turnstileEnabled = isTurnstileEnabledForDeployment();
   const frameAncestors =
     IS_PRODUCTION && process.env.ALLOW_IFRAME_EMBED !== 'true'
       ? "'self'"
@@ -351,7 +375,9 @@ app.use((req, res, next) => {
     p.endsWith('.sqlite3') ||
     p === '/server.ts' ||
     p === '/server.js' ||
+    p === '/server.mjs' ||
     p.startsWith('/server/') ||
+    p.startsWith('/server-dist/') ||
     p === '/supabase_schema.sql' ||
     p === '/vite.config.ts' ||
     p.startsWith('/.env') ||
@@ -409,6 +435,7 @@ function createRateLimiter(
 }
 
 const loginLimiter = createRateLimiter('login', 15 * 60 * 1000, 30);
+const loginCodeLimiter = createRateLimiter('login-code', 15 * 60 * 1000, 15);
 const publicSubmitLimiter = createRateLimiter('public-submit', 15 * 60 * 1000, 15);
 const verifyLimiter = createRateLimiter('verify', 15 * 60 * 1000, 40);
 const guardianVerifyLimiter = createRateLimiter('guardian-verify', 15 * 60 * 1000, 6);
@@ -444,6 +471,46 @@ async function sendSignupConfirmationIfNeeded(
 
 function generateTempPassword(): string {
   return `NB-${crypto.randomBytes(6).toString('base64url')}`;
+}
+
+const WEAK_STUDENT_PINS = new Set([
+  '0000', '1111', '2222', '3333', '4444', '5555', '6666', '7777', '8888', '9999',
+  '1234', '4321', '0123', '3210', '1212', '2121', '1010', '2020', '2025', '2026',
+]);
+
+function isWeakStudentPin(pin: string): boolean {
+  return WEAK_STUDENT_PINS.has(pin);
+}
+
+function generateStudentPin(): string {
+  for (let attempt = 0; attempt < 25; attempt += 1) {
+    const candidate = String(crypto.randomInt(1000, 10000));
+    if (!WEAK_STUDENT_PINS.has(candidate)) {
+      return candidate;
+    }
+  }
+  return String(crypto.randomInt(1000, 10000));
+}
+
+function formatFirstNameOnly(fullName: string): string {
+  const clean = String(fullName || '').trim().replace(/\s+/g, ' ');
+  if (!clean) return '';
+  return clean.split(' ')[0] || clean;
+}
+
+function normalizeStudentPrivacy(record: StudentPrivacyRecord | null | undefined): {
+  honor_roll_consent: boolean;
+  honor_roll_show_photo: boolean;
+  honor_roll_display_mode: 'first_name' | 'full_name';
+  updated_at: string | null;
+} {
+  const consent = Boolean(record?.honor_roll_consent);
+  return {
+    honor_roll_consent: consent,
+    honor_roll_show_photo: consent ? Boolean(record?.honor_roll_show_photo) : false,
+    honor_roll_display_mode: record?.honor_roll_display_mode === 'full_name' ? 'full_name' : 'first_name',
+    updated_at: record?.updated_at ?? null,
+  };
 }
 
 async function generateUniqueStudentCode(): Promise<string> {
@@ -644,6 +711,95 @@ function verifyToken(token: string): { id: string; role: string; guardianId?: nu
   } catch {
     return null;
   }
+}
+
+function normalizeTeacherAvatar(url: string | null | undefined): string {
+  const clean = String(url || '').trim();
+  if (!clean || clean.includes('teacher_portrait_1')) return '';
+  return clean;
+}
+
+function signPhotoReadToken(studentId: number): string {
+  const data = Buffer.from(
+    JSON.stringify({
+      sid: studentId,
+      scope: 'student_photo',
+      exp: Date.now() + 3600_000,
+    })
+  ).toString('base64url');
+  const sig = crypto.createHmac('sha256', TOKEN_SECRET).update(data).digest('base64url');
+  return `${data}.${sig}`;
+}
+
+function verifyPhotoReadToken(token: string, expectedStudentId: number): boolean {
+  try {
+    const [data, sig] = token.split('.');
+    if (!data || !sig) return false;
+    const expected = crypto.createHmac('sha256', TOKEN_SECRET).update(data).digest('base64url');
+    const a = Buffer.from(sig);
+    const b = Buffer.from(expected);
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return false;
+    const parsed = JSON.parse(Buffer.from(data, 'base64url').toString('utf8')) as {
+      sid?: number;
+      scope?: string;
+      exp?: number;
+    };
+    if (parsed.scope !== 'student_photo' || Number(parsed.sid) !== expectedStudentId) return false;
+    return Boolean(parsed.exp && parsed.exp > Date.now());
+  } catch {
+    return false;
+  }
+}
+
+function buildPrivateStudentPhotoUrl(studentId: number, hasPhoto: boolean): string | null {
+  if (!hasPhoto) return null;
+  return `/api/student-photos/${studentId}?st=${encodeURIComponent(signPhotoReadToken(studentId))}`;
+}
+
+async function assertCanManageStudentPhoto(
+  sb: ReturnType<typeof requireSupabaseAdmin>,
+  user: AuthUser,
+  studentId: number
+): Promise<{ studentId: number; guardianId: number | null; profileId: string | null }> {
+  const { data: stu } = await sb
+    .from('students')
+    .select('id, profile_id, guardian_id')
+    .eq('id', studentId)
+    .is('deleted_at', null)
+    .maybeSingle();
+
+  if (!stu) {
+    throw new AppError(404, 'Student not found');
+  }
+
+  if (user.role === 'admin') {
+    return {
+      studentId: Number(stu.id),
+      guardianId: stu.guardian_id ? Number(stu.guardian_id) : null,
+      profileId: stu.profile_id || null,
+    };
+  }
+
+  if (user.role === 'student' && stu.profile_id === user.id) {
+    return {
+      studentId: Number(stu.id),
+      guardianId: stu.guardian_id ? Number(stu.guardian_id) : null,
+      profileId: stu.profile_id || null,
+    };
+  }
+
+  if (user.role === 'guardian') {
+    const guardian = await findGuardianForUser(sb, user);
+    if (guardian && Number(stu.guardian_id) === Number(guardian.id)) {
+      return {
+        studentId: Number(stu.id),
+        guardianId: Number(guardian.id),
+        profileId: stu.profile_id || null,
+      };
+    }
+  }
+
+  throw new AppError(403, 'Forbidden: not authorized to manage photos for this student');
 }
 
 const IBAN_LEGACY_AES_KEY = crypto
@@ -1623,6 +1779,9 @@ app.get('/api/public/overview', asyncHandler(async (_req, res) => {
     gamesRes,
     legalRes,
     courseMetasMap,
+    honorRollEntries,
+    studentPhotoMetasMap,
+    studentPrivaciesMap,
   ] = await Promise.all([
     sb.from('students').select('id', { count: 'exact', head: true }).is('deleted_at', null),
     sb
@@ -1646,13 +1805,81 @@ app.get('/api/public/overview', asyncHandler(async (_req, res) => {
     sb.from('games').select('*').eq('is_active', true).order('id', { ascending: true }),
     sb.from('legal_documents').select('doc_type, version, title_ar, title_en, content_ar, content_en, updated_at').order('id', { ascending: true }),
     listCourseMetas(sb),
+    listHonorRoll(sb),
+    listStudentPhotoMetas(sb),
+    listStudentPrivacies(sb),
   ]);
 
+  const activeHonorEntries = honorRollEntries.filter((h) => {
+    if (!h.is_active) return false;
+    const priv = studentPrivaciesMap.get(h.student_id);
+    return Boolean(priv?.honor_roll_consent);
+  });
+  const honorStudentIds = Array.from(new Set(activeHonorEntries.map((h) => h.student_id)));
+  const honorStudentsMap = new Map<number, { id: number; full_name_ar: string; full_name_en: string; age: number | null; level_name_ar: string; level_name_en: string }>();
+  if (honorStudentIds.length > 0) {
+    const { data: honorStuRows } = await sb
+      .from('students')
+      .select('id, full_name_ar, full_name_en, age, levels(name_ar, name_en)')
+      .in('id', honorStudentIds)
+      .is('deleted_at', null);
+    for (const s of (honorStuRows || []) as Array<Record<string, unknown>>) {
+      const l = s.levels as { name_ar?: string; name_en?: string } | null;
+      honorStudentsMap.set(Number(s.id), {
+        id: Number(s.id),
+        full_name_ar: String(s.full_name_ar || ''),
+        full_name_en: String(s.full_name_en || ''),
+        age: s.age != null ? Number(s.age) : null,
+        level_name_ar: String(l?.name_ar || ''),
+        level_name_en: String(l?.name_en || ''),
+      });
+    }
+  }
+
+  const honorRoll = activeHonorEntries
+    .map((h) => {
+      const stu = honorStudentsMap.get(h.student_id);
+      if (!stu) return null;
+      const priv = normalizeStudentPrivacy(studentPrivaciesMap.get(h.student_id));
+      const useFullName = priv.honor_roll_display_mode === 'full_name';
+      const displayNameAr = useFullName ? stu.full_name_ar : formatFirstNameOnly(stu.full_name_ar);
+      const displayNameEn = useFullName ? stu.full_name_en : formatFirstNameOnly(stu.full_name_en || stu.full_name_ar);
+      const canShowPhoto = h.show_photo !== false && priv.honor_roll_show_photo && studentPhotoMetasMap.has(h.student_id);
+      return {
+        id: h.id,
+        student_id: h.student_id,
+        student_name_ar: displayNameAr,
+        student_name_en: displayNameEn,
+        age: stu.age,
+        stage_label: h.stage_label || stu.level_name_ar || '',
+        subject_label: h.subject_label || '',
+        badge_label: h.badge_label || 'امتياز',
+        score_label: h.score_label || '',
+        month_label: h.month_label || '',
+        category: h.category,
+        rank_order: h.rank_order,
+        show_photo: canShowPhoto,
+        is_active: h.is_active,
+        photo_url: canShowPhoto ? `/api/public/student-photos/${h.student_id}` : null,
+      };
+    })
+    .filter((item): item is NonNullable<typeof item> => Boolean(item))
+    .sort((a, b) => {
+      if (a.category !== b.category) return a.category === 'top_achiever' ? -1 : 1;
+      return a.rank_order - b.rank_order;
+    });
+
+  const normalizedTeachers = ((teachersRes.data || []) as Array<Record<string, unknown>>).map((t) => ({
+    ...t,
+    avatar_url: normalizeTeacherAvatar(String(t.avatar_url || '')),
+  }));
+
   const publicTeacherById = new Map<number, { name_ar: string; name_en: string }>();
-  for (const t of teachersRes.data || []) {
-    publicTeacherById.set(Number((t as { id: number }).id), {
-      name_ar: String((t as { name_ar?: string }).name_ar || ''),
-      name_en: String((t as { name_en?: string }).name_en || ''),
+  for (const t of normalizedTeachers) {
+    const rec = t as Record<string, unknown>;
+    publicTeacherById.set(Number(rec.id), {
+      name_ar: String(rec.name_ar || ''),
+      name_en: String(rec.name_en || ''),
     });
   }
 
@@ -1678,7 +1905,7 @@ app.get('/api/public/overview', asyncHandler(async (_req, res) => {
       level_code: lvl?.code ?? null,
       teacher_name_ar: showPrimaryTeacher ? tch?.name_ar ?? null : null,
       teacher_name_en: showPrimaryTeacher ? tch?.name_en ?? null : null,
-      teacher_avatar: showPrimaryTeacher ? tch?.avatar_url ?? null : null,
+      teacher_avatar: showPrimaryTeacher ? normalizeTeacherAvatar(tch?.avatar_url) || null : null,
       cover_url: meta?.cover_url ?? null,
       price_monthly_sar: meta?.price_monthly_sar ?? null,
       co_teacher_ids: coIds,
@@ -1690,14 +1917,15 @@ app.get('/api/public/overview', asyncHandler(async (_req, res) => {
   const payload = {
     stats: {
       students: studentsRes.count || 0,
-      teachers: teachersRes.data?.length || 0,
+      teachers: normalizedTeachers.length,
       courses: courses.length,
       lessons: lessonsRes.count || 0,
     },
     courses,
-    teachers: teachersRes.data || [],
+    teachers: normalizedTeachers,
     levels: levelsRes.data || [],
     games: gamesRes.data || [],
+    honorRoll,
     testimonials: [],
     legal: (legalRes.data || []).map((doc: Record<string, unknown>) => ({
       ...doc,
@@ -1797,7 +2025,7 @@ app.get('/api/public/courses/:id', asyncHandler(async (req, res) => {
     teacher_name_en: showPrimaryTeacher ? tch?.name_en ?? null : null,
     teacher_qualifications_ar: showPrimaryTeacher ? tch?.qualifications_ar ?? null : null,
     teacher_qualifications_en: showPrimaryTeacher ? tch?.qualifications_en ?? null : null,
-    teacher_avatar: showPrimaryTeacher ? tch?.avatar_url ?? null : null,
+    teacher_avatar: showPrimaryTeacher ? normalizeTeacherAvatar(tch?.avatar_url) || null : null,
     cover_url: courseMeta?.cover_url ?? null,
     price_monthly_sar: courseMeta?.price_monthly_sar ?? null,
     co_teacher_ids: coIds,
@@ -1852,7 +2080,11 @@ app.get('/api/public/teachers/:id', asyncHandler(async (req, res) => {
     return;
   }
 
-  const payload = { teacher, courses: courses || [] };
+  const normalizedTeacher = {
+    ...teacher,
+    avatar_url: normalizeTeacherAvatar((teacher as { avatar_url?: string }).avatar_url),
+  };
+  const payload = { teacher: normalizedTeacher, courses: courses || [] };
   teacherDetailCache.set(teacherId, { payload, expiresAt: Date.now() + 60_000 });
   res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
   res.json(payload);
@@ -2068,6 +2300,70 @@ app.post('/api/public/admissions', publicSubmitLimiter, asyncHandler(async (req,
   res.status(201).json({ id: inserted.id, status: 'pending', student_email: cleanStudentEmail, syncedToSupabase: true });
 }));
 
+app.get('/api/public/student-photos/:id', asyncHandler(async (req, res) => {
+  const studentId = parsePositiveIntParam(req.params.id, 'student id');
+  const sb = requireSupabaseAdmin();
+  const [honors, meta, rawPrivacy] = await Promise.all([
+    listHonorRoll(sb),
+    getStudentPhotoMeta(sb, studentId),
+    getStudentPrivacy(sb, studentId),
+  ]);
+  const priv = normalizeStudentPrivacy(rawPrivacy);
+  const isPublicHonorStudent =
+    priv.honor_roll_consent &&
+    priv.honor_roll_show_photo &&
+    honors.some((h) => h.student_id === studentId && h.is_active && h.show_photo !== false);
+  if (!isPublicHonorStudent || !meta?.storage_path) {
+    res.status(404).json({ error: 'Student honor photo not found' });
+    return;
+  }
+  const { data: studentExists } = await sb
+    .from('students')
+    .select('id')
+    .eq('id', studentId)
+    .is('deleted_at', null)
+    .maybeSingle();
+  if (!studentExists) {
+    res.status(404).json({ error: 'Student honor photo not found' });
+    return;
+  }
+  const file = await readStudentPhotoFile(sb, meta.storage_path);
+  if (!file) {
+    res.status(404).json({ error: 'Photo asset missing' });
+    return;
+  }
+  res.setHeader('Content-Type', meta.mime || 'image/webp');
+  res.setHeader('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
+  res.send(file);
+}));
+
+app.post('/api/public/poll', publicSubmitLimiter, asyncHandler(async (req, res) => {
+  const schema = z.object({
+    teaching_rating: z.coerce.number().int().min(1).max(5),
+    platform_rating: z.coerce.number().int().min(1).max(5),
+    communication_rating: z.coerce.number().int().min(1).max(5),
+    favorite_feature: z.string().trim().max(120).optional().default(''),
+    comment: z.string().trim().max(500).optional().default(''),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Please complete all rating steps cleanly.' });
+    return;
+  }
+  const sb = requireSupabaseAdmin();
+  const id = `poll_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
+  await savePollResponse(sb, {
+    id,
+    teaching_rating: parsed.data.teaching_rating,
+    platform_rating: parsed.data.platform_rating,
+    communication_rating: parsed.data.communication_rating,
+    favorite_feature: parsed.data.favorite_feature,
+    comment: parsed.data.comment,
+    created_at: new Date().toISOString(),
+  });
+  res.status(201).json({ ok: true, id });
+}));
+
 app.post('/api/public/teacher-applications', publicSubmitLimiter, asyncHandler(async (_req, res) => {
   res.status(403).json({
     error: 'Teacher self-registration has been disabled. Teachers are added directly by academy administration.',
@@ -2079,18 +2375,156 @@ app.post('/api/public/teacher-applications', publicSubmitLimiter, asyncHandler(a
 // AUTHENTICATION ROUTES
 // ============================================================================
 app.get('/api/auth/config', (_req, res) => {
+  const turnstileEnabled = isTurnstileEnabledForDeployment();
   res.json({
-    googleOAuthEnabled: Boolean(process.env.VITE_SUPABASE_URL && process.env.VITE_SUPABASE_ANON_KEY),
-    turnstileEnabled: Boolean(process.env.TURNSTILE_SECRET_KEY && process.env.VITE_TURNSTILE_SITE_KEY),
-    turnstileSiteKey: process.env.VITE_TURNSTILE_SITE_KEY || null,
+    googleOAuthEnabled: false,
+    turnstileEnabled,
+    turnstileSiteKey: turnstileEnabled ? process.env.VITE_TURNSTILE_SITE_KEY || null : null,
   });
 });
 
+app.post('/api/auth/login-code', loginCodeLimiter, asyncHandler(async (req, res) => {
+  const schema = z.object({
+    student_code: z.string().trim().min(4).max(40),
+    pin: z.string().trim().regex(/^\d{4}$/, 'رمز التحقق (PIN) يجب أن يتكون من 4 أرقام.'),
+    turnstileToken: z.string().max(4096).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({
+      error: 'يرجى إدخال كود الطالب ورمز التحقق (PIN) المكون من 4 أرقام. / Valid student code and 4-digit PIN are required.',
+    });
+    return;
+  }
+
+  const captchaCheck = await verifyTurnstileToken(parsed.data.turnstileToken, req.ip);
+  if (!captchaCheck.ok) {
+    res.status(400).json({ error: captchaCheck.reason || 'CAPTCHA verification failed.' });
+    return;
+  }
+
+  const cleanCode = parsed.data.student_code.trim().toUpperCase();
+  const cleanPin = parsed.data.pin.trim();
+  const clientIp = String(req.ip || 'unknown');
+  const ipLockoutKey = `code-ip:${clientIp}`;
+  const codeLockoutKey = `code:${cleanCode}:${clientIp}`;
+  const ipLockStatus = checkAccountLockout(ipLockoutKey);
+  const codeLockStatus = checkAccountLockout(codeLockoutKey);
+  if (ipLockStatus.locked || codeLockStatus.locked) {
+    const retryAfter = Math.max(ipLockStatus.retryAfterSec, codeLockStatus.retryAfterSec);
+    res.setHeader('Retry-After', String(retryAfter));
+    res.status(429).json({
+      error: `Too many failed attempts. Please wait ${Math.ceil(retryAfter / 60)} minutes.`,
+      code: 'ACCOUNT_LOCKED',
+    });
+    return;
+  }
+
+  const sb = requireSupabaseAdmin();
+  const { data: studentRow } = await sb
+    .from('students')
+    .select('id, profile_id, student_code, full_name_ar, status')
+    .eq('student_code', cleanCode)
+    .is('deleted_at', null)
+    .maybeSingle();
+
+  if (!studentRow) {
+    recordAccountFailure(ipLockoutKey);
+    recordAccountFailure(codeLockoutKey, cleanCode);
+    res.status(401).json({
+      error: 'كود الطالب أو رمز التحقق (PIN) غير صحيح. / Invalid student code or PIN.',
+      code: 'INVALID_STUDENT_CREDENTIALS',
+    });
+    return;
+  }
+
+  const codeAuth = await getStudentCodeAuth(sb, Number(studentRow.id));
+  if (codeAuth?.has_custom_password && codeAuth.allow_code_login === false) {
+    res.status(403).json({
+      error: 'تم تفعيل الدخول بكلمة المرور الخاصة لهذا الحساب. يرجى استخدام تبويب «دخول بكلمة المرور». / Custom password login is required for this account.',
+      code: 'CODE_LOGIN_DISABLED',
+    });
+    return;
+  }
+
+  if (!codeAuth?.pin_hash || !codeAuth?.pin_salt) {
+    recordAccountFailure(ipLockoutKey);
+    res.status(403).json({
+      error: 'لم يتم إصدار رمز التحقق (PIN) لهذا الحساب بعد. سجّل الدخول بكلمة المرور لتعيينه أو اطلبه من الإدارة عبر واتساب. / Student PIN is not configured yet.',
+      code: 'PIN_NOT_CONFIGURED',
+    });
+    return;
+  }
+
+  const pinMatched = await verifyVaultPassword(cleanPin, codeAuth.pin_salt, codeAuth.pin_hash);
+  if (!pinMatched) {
+    recordAccountFailure(ipLockoutKey);
+    recordAccountFailure(codeLockoutKey, cleanCode);
+    res.status(401).json({
+      error: 'كود الطالب أو رمز التحقق (PIN) غير صحيح. / Invalid student code or PIN.',
+      code: 'INVALID_STUDENT_CREDENTIALS',
+    });
+    return;
+  }
+
+  let profileRow: AuthUser | null = null;
+  if (studentRow.profile_id) {
+    const { data: prof } = await sb
+      .from('profiles')
+      .select('id, email, full_name, role, is_active, preferred_lang')
+      .eq('id', studentRow.profile_id)
+      .is('deleted_at', null)
+      .maybeSingle();
+    if (prof) {
+      profileRow = prof as AuthUser;
+    }
+  }
+
+  if (!profileRow || !profileRow.is_active) {
+    res.status(403).json({
+      error: 'حساب الطالب قيد المراجعة أو غير مفعّل حالياً. يرجى التواصل مع الإدارة. / Student account is pending approval or inactive.',
+      code: 'APPLICATION_PENDING',
+    });
+    return;
+  }
+
+  if (profileRow.role !== 'student') {
+    res.status(403).json({ error: 'Student code sign-in is only available for student accounts.' });
+    return;
+  }
+
+  clearAccountFailure(ipLockoutKey);
+  clearAccountFailure(codeLockoutKey, cleanCode);
+  const tv = await getProfileTokenVersion(sb, profileRow.id);
+  const token = signToken({
+    id: profileRow.id,
+    role: 'student',
+    tv,
+    exp: Date.now() + SESSION_TTL_MS,
+  });
+  setSessionCookie(req, res, token);
+  res.json({
+    token,
+    user: {
+      id: profileRow.id,
+      email: profileRow.email,
+      full_name: profileRow.full_name,
+      role: 'student',
+      preferred_lang: profileRow.preferred_lang,
+    },
+    studentCode: studentRow.student_code,
+    hasCustomPassword: Boolean(codeAuth?.has_custom_password),
+    allowCodeLogin: codeAuth ? codeAuth.allow_code_login !== false : true,
+    hasPin: true,
+  });
+}));
+
 app.post('/api/auth/login', loginLimiter, asyncHandler(async (req, res) => {
-  const { email, password, portalRole, turnstileToken } = req.body as {
+  const { email, identifier, password, portalRole, turnstileToken } = req.body as {
     email?: string;
+    identifier?: string;
     password?: string;
-    portalRole?: 'student' | 'teacher' | 'guardian' | 'admin';
+    portalRole?: 'family' | 'student' | 'teacher' | 'guardian' | 'admin';
     turnstileToken?: string;
   };
   const sb = requireSupabaseAdmin();
@@ -2105,8 +2539,9 @@ app.post('/api/auth/login', loginLimiter, asyncHandler(async (req, res) => {
     return;
   }
 
-  if (!email || !password || typeof email !== 'string' || typeof password !== 'string') {
-    res.status(400).json({ error: 'Email and password are required' });
+  const rawIdentifier = String(identifier || email || '').trim();
+  if (!rawIdentifier || !password || typeof password !== 'string') {
+    res.status(400).json({ error: 'Email or student code and password are required' });
     return;
   }
 
@@ -2116,9 +2551,11 @@ app.post('/api/auth/login', loginLimiter, asyncHandler(async (req, res) => {
     return;
   }
 
-  const cleanEmail = email.trim().toLowerCase();
+  const looksLikeStudentCode = !rawIdentifier.includes('@');
+  const cleanEmail = rawIdentifier.toLowerCase();
+  const cleanCode = rawIdentifier.toUpperCase();
   const clientIp = String(req.ip || 'unknown');
-  const lockoutKey = `${portalRole || 'any'}:${cleanEmail}:${clientIp}`;
+  const lockoutKey = `${portalRole || 'any'}:${looksLikeStudentCode ? cleanCode : cleanEmail}:${clientIp}`;
   const lockStatus = checkAccountLockout(lockoutKey);
   if (lockStatus.locked) {
     res.setHeader('Retry-After', String(lockStatus.retryAfterSec));
@@ -2132,79 +2569,129 @@ app.post('/api/auth/login', loginLimiter, asyncHandler(async (req, res) => {
     await new Promise((resolve) => setTimeout(resolve, EMAIL_FAIL_DELAY_MS));
   }
 
-  if (portalRole === 'guardian') {
-    const { data: guardianRows } = await sb
-      .from('guardians')
-      .select('id, profile_id, full_name, email')
-      .eq('email', cleanEmail)
+  const isFamilyPortal = !portalRole || portalRole === 'family' || portalRole === 'student' || portalRole === 'guardian';
+
+  if (looksLikeStudentCode) {
+    if (!isFamilyPortal) {
+      res.status(403).json({
+        error: 'Student code sign-in is only supported in the Student & Guardian portal.',
+        code: 'PORTAL_ROLE_MISMATCH',
+      });
+      return;
+    }
+    const { data: studentRow } = await sb
+      .from('students')
+      .select('id, profile_id, guardian_id, student_code')
+      .eq('student_code', cleanCode)
       .is('deleted_at', null)
-      .order('id', { ascending: true });
+      .maybeSingle();
 
-    const candidates = (guardianRows || []) as Array<{
-      id: number;
-      profile_id: string | null;
-      full_name: string;
-      email: string;
-    }>;
-
-    let matchedVault: { guardian: (typeof candidates)[number]; status: string; linkedProfileId: string | null } | null = null;
-    let anyVaultExists = false;
-
-    for (const g of candidates) {
-      const rec = await getGuardianAuth(sb, Number(g.id));
-      if (!rec) continue;
-      anyVaultExists = true;
-      if (verifyVaultPassword(password, rec.password_salt, rec.password_hash)) {
-        matchedVault = { guardian: g, status: rec.status, linkedProfileId: rec.linked_profile_id || g.profile_id };
-        if (rec.status === 'approved') break;
-      }
+    if (!studentRow) {
+      recordAccountFailure(lockoutKey, cleanCode);
+      res.status(401).json({ error: 'Invalid credentials' });
+      return;
     }
 
-    if (matchedVault) {
-      if (matchedVault.status === 'pending') {
-        res.status(403).json({
-          error: 'Your application is pending administrator approval. Please wait until your account is activated.',
-          code: 'APPLICATION_PENDING',
-        });
-        return;
-      }
-      if (matchedVault.status !== 'approved' || !matchedVault.linkedProfileId) {
-        res.status(403).json({ error: 'Guardian account is not active yet.' });
-        return;
-      }
-      const { data: linkedProfile } = await sb
-        .from('profiles')
-        .select('id, email, full_name, role, is_active, preferred_lang')
-        .eq('id', matchedVault.linkedProfileId)
-        .is('deleted_at', null)
-        .maybeSingle();
+    const codeAuth = await getStudentCodeAuth(sb, Number(studentRow.id));
+    let passwordMatched = false;
+    if (codeAuth?.has_custom_password && codeAuth.password_salt && codeAuth.password_hash) {
+      passwordMatched = await verifyVaultPassword(password, codeAuth.password_salt, codeAuth.password_hash);
+    }
 
-      if (!linkedProfile || !linkedProfile.is_active) {
-        res.status(403).json({ error: 'Linked academy account is pending or disabled.' });
-        return;
+    const { data: stuProfile } = studentRow.profile_id
+      ? await sb
+          .from('profiles')
+          .select('id, email, full_name, role, is_active, preferred_lang')
+          .eq('id', studentRow.profile_id)
+          .is('deleted_at', null)
+          .maybeSingle()
+      : { data: null };
+
+    if (!passwordMatched && stuProfile?.email) {
+      const anon = createEphemeralSupabaseAnon();
+      const { error: authErr } = await anon.auth.signInWithPassword({ email: stuProfile.email, password });
+      if (!authErr) passwordMatched = true;
+    }
+
+    if (!passwordMatched || !stuProfile) {
+      recordAccountFailure(lockoutKey, cleanCode);
+      res.status(401).json({ error: 'Invalid credentials' });
+      return;
+    }
+    profile = stuProfile as AuthUser;
+  } else {
+    // Email + Password login (supports unified family guardian/student AND admin)
+    if (isFamilyPortal) {
+      const { data: guardianRows } = await sb
+        .from('guardians')
+        .select('id, profile_id, full_name, email')
+        .eq('email', cleanEmail)
+        .is('deleted_at', null)
+        .order('id', { ascending: true });
+
+      const candidates = (guardianRows || []) as Array<{
+        id: number;
+        profile_id: string | null;
+        full_name: string;
+        email: string;
+      }>;
+
+      let matchedVault: { guardian: (typeof candidates)[number]; status: string; linkedProfileId: string | null } | null = null;
+
+      for (const g of candidates) {
+        const rec = await getGuardianAuth(sb, Number(g.id));
+        if (!rec) continue;
+        if (await verifyVaultPassword(password, rec.password_salt, rec.password_hash)) {
+          matchedVault = { guardian: g, status: rec.status, linkedProfileId: rec.linked_profile_id || g.profile_id };
+          if (rec.status === 'approved') break;
+        }
       }
-      if (REQUIRE_EMAIL_VERIFICATION) {
-        const { data: uData } = await sb.auth.admin.getUserById(linkedProfile.id).catch(() => ({ data: { user: null } }));
-        if (!uData?.user?.email_confirmed_at) {
+
+      if (matchedVault) {
+        if (matchedVault.status === 'pending') {
           res.status(403).json({
-            code: 'EMAIL_NOT_CONFIRMED',
-            error: 'يرجى تأكيد بريدك الإلكتروني عبر رابط التفعيل المرسل إلى بريدك قبل تسجيل الدخول. / Please confirm your email address via the verification link sent to your inbox before signing in.',
+            error: 'Your application is pending administrator approval. Please wait until your account is activated.',
+            code: 'APPLICATION_PENDING',
           });
           return;
         }
+        if (matchedVault.status === 'approved' && matchedVault.linkedProfileId) {
+          const { data: linkedProfile } = await sb
+            .from('profiles')
+            .select('id, email, full_name, role, is_active, preferred_lang')
+            .eq('id', matchedVault.linkedProfileId)
+            .is('deleted_at', null)
+            .maybeSingle();
+
+          if (!linkedProfile || !linkedProfile.is_active) {
+            res.status(403).json({ error: 'Linked academy account is pending or disabled.' });
+            return;
+          }
+          if (REQUIRE_EMAIL_VERIFICATION) {
+            const { data: uData } = await sb.auth.admin.getUserById(linkedProfile.id).catch(() => ({ data: { user: null } }));
+            if (!uData?.user?.email_confirmed_at) {
+              res.status(403).json({
+                code: 'EMAIL_NOT_CONFIRMED',
+                error: 'يرجى تأكيد بريدك الإلكتروني عبر رابط التفعيل المرسل إلى بريدك قبل تسجيل الدخول. / Please confirm your email address via the verification link sent to your inbox before signing in.',
+              });
+              return;
+            }
+          }
+          profile = {
+            id: linkedProfile.id,
+            email: matchedVault.guardian.email || linkedProfile.email,
+            full_name: matchedVault.guardian.full_name || linkedProfile.full_name,
+            role: 'guardian',
+            is_active: true,
+            preferred_lang: linkedProfile.preferred_lang,
+            guardian_id: Number(matchedVault.guardian.id),
+          };
+          tokenGuardianId = Number(matchedVault.guardian.id);
+        }
       }
-      profile = {
-        id: linkedProfile.id,
-        email: matchedVault.guardian.email || linkedProfile.email,
-        full_name: matchedVault.guardian.full_name || linkedProfile.full_name,
-        role: 'guardian',
-        is_active: true,
-        preferred_lang: linkedProfile.preferred_lang,
-        guardian_id: Number(matchedVault.guardian.id),
-      };
-      tokenGuardianId = Number(matchedVault.guardian.id);
-    } else if (!anyVaultExists) {
-      // Legacy separate-email guardian created before guardian-auth vault
+    }
+
+    if (!profile) {
       const { data: profileRow } = await sb
         .from('profiles')
         .select('id, email, full_name, role, is_active, preferred_lang')
@@ -2212,9 +2699,33 @@ app.post('/api/auth/login', loginLimiter, asyncHandler(async (req, res) => {
         .is('deleted_at', null)
         .maybeSingle();
 
-      if (!profileRow || profileRow.role !== 'guardian') {
+      if (!profileRow) {
         recordAccountFailure(lockoutKey, cleanEmail);
         res.status(401).json({ error: 'Invalid credentials' });
+        return;
+      }
+
+      if (profileRow.role === 'teacher') {
+        res.status(403).json({
+          error: 'Teacher portal sign-in is disabled.',
+          code: 'TEACHER_PORTAL_DISABLED',
+        });
+        return;
+      }
+
+      if (portalRole === 'admin' && profileRow.role !== 'admin') {
+        res.status(403).json({
+          error: 'This account is registered under the Student & Guardian portal.',
+          code: 'PORTAL_ROLE_MISMATCH',
+        });
+        return;
+      }
+
+      if (isFamilyPortal && profileRow.role === 'admin') {
+        res.status(403).json({
+          error: 'Administrator accounts must sign in through the Academy Administration portal.',
+          code: 'PORTAL_ROLE_MISMATCH',
+        });
         return;
       }
 
@@ -2225,11 +2736,23 @@ app.post('/api/auth/login', loginLimiter, asyncHandler(async (req, res) => {
       });
       if (authErr) {
         const errMsg = String(authErr.message || '');
+        const errStatus = Number((authErr as { status?: number }).status || 0);
         const errCode = String((authErr as { code?: string }).code || '').toLowerCase();
+        console.warn('[auth-login] signInWithPassword failed:', {
+          email: profileRow.email,
+          status: errStatus,
+          code: errCode || undefined,
+          message: errMsg,
+        });
+
         const isEmailNotConfirmed = errCode === 'email_not_confirmed' || /email not confirmed/i.test(errMsg);
         if (REQUIRE_EMAIL_VERIFICATION && isEmailNotConfirmed) {
-          if (!profileRow.is_active) {
-            const { data: linked } = await sb.from('guardians').select('id').eq('profile_id', profileRow.id).maybeSingle();
+          if (
+            !profileRow.is_active &&
+            (profileRow.role === 'student' || profileRow.role === 'guardian')
+          ) {
+            const table = profileRow.role === 'student' ? 'students' : 'guardians';
+            const { data: linked } = await sb.from(table).select('id').eq('profile_id', profileRow.id).maybeSingle();
             if (!linked) {
               res.status(403).json({
                 error: 'Your application is pending administrator approval. Please wait until your account is activated.',
@@ -2244,120 +2767,26 @@ app.post('/api/auth/login', loginLimiter, asyncHandler(async (req, res) => {
           });
           return;
         }
+
+        if (/invalid api key|no api key/i.test(errMsg) || errStatus >= 500) {
+          sendInternalError(res, 'auth-login-supabase-config', authErr, 'Authentication service configuration error');
+          return;
+        }
+        if (errStatus === 429 || /rate limit|too many requests/i.test(errMsg)) {
+          res.status(429).json({ error: 'Too many authentication attempts. Please wait a moment and try again.' });
+          return;
+        }
+        if (/email logins are disabled|email_provider_disabled/i.test(errMsg)) {
+          res.status(403).json({ error: 'Email and password sign-in is currently disabled in Supabase Authentication settings.' });
+          return;
+        }
+
         recordAccountFailure(lockoutKey, cleanEmail);
         res.status(401).json({ error: 'Invalid credentials' });
         return;
       }
       profile = profileRow as AuthUser;
-    } else {
-      recordAccountFailure(lockoutKey, cleanEmail);
-      res.status(401).json({ error: 'Invalid credentials' });
-      return;
     }
-  } else {
-    const { data: profileRow } = await sb
-      .from('profiles')
-      .select('id, email, full_name, role, is_active, preferred_lang')
-      .eq('email', cleanEmail)
-      .is('deleted_at', null)
-      .maybeSingle();
-
-    if (!profileRow) {
-      recordAccountFailure(lockoutKey, cleanEmail);
-      res.status(401).json({ error: 'Invalid credentials' });
-      return;
-    }
-
-    if (profileRow.role === 'teacher') {
-      res.status(403).json({
-        error: 'Teacher portal sign-in is disabled.',
-        code: 'TEACHER_PORTAL_DISABLED',
-      });
-      return;
-    }
-
-    if (portalRole && profileRow.role !== portalRole) {
-      res.status(403).json({
-        error: 'This account is registered under a different portal role. Please select the matching role tab above.',
-        code: 'PORTAL_ROLE_MISMATCH',
-      });
-      return;
-    }
-
-    const anon = createEphemeralSupabaseAnon();
-    const { error: authErr } = await anon.auth.signInWithPassword({
-      email: profileRow.email,
-      password,
-    });
-    if (authErr) {
-      const errMsg = String(authErr.message || '');
-      const errStatus = Number((authErr as { status?: number }).status || 0);
-      const errCode = String((authErr as { code?: string }).code || '').toLowerCase();
-      console.warn('[auth-login] signInWithPassword failed:', {
-        email: profileRow.email,
-        status: errStatus,
-        code: errCode || undefined,
-        message: errMsg,
-      });
-
-      const isEmailNotConfirmed = errCode === 'email_not_confirmed' || /email not confirmed/i.test(errMsg);
-      if (REQUIRE_EMAIL_VERIFICATION && isEmailNotConfirmed) {
-        if (
-          !profileRow.is_active &&
-          (profileRow.role === 'student' || profileRow.role === 'teacher' || profileRow.role === 'guardian')
-        ) {
-          const table =
-            profileRow.role === 'student' ? 'students' : profileRow.role === 'teacher' ? 'teachers' : 'guardians';
-          const { data: linked } = await sb.from(table).select('id').eq('profile_id', profileRow.id).maybeSingle();
-          if (!linked) {
-            res.status(403).json({
-              error: 'Your application is pending administrator approval. Please wait until your account is activated.',
-              code: 'APPLICATION_PENDING',
-            });
-            return;
-          }
-        }
-        res.status(403).json({
-          code: 'EMAIL_NOT_CONFIRMED',
-          error: 'يرجى تأكيد بريدك الإلكتروني عبر رابط التفعيل المرسل إلى بريدك قبل تسجيل الدخول. / Please confirm your email address via the verification link sent to your inbox before signing in.',
-        });
-        return;
-      }
-
-      if (/invalid api key|no api key/i.test(errMsg) || errStatus >= 500) {
-        sendInternalError(res, 'auth-login-supabase-config', authErr, 'Authentication service configuration error');
-        return;
-      }
-      if (errStatus === 429 || /rate limit|too many requests/i.test(errMsg)) {
-        res.status(429).json({ error: 'Too many authentication attempts. Please wait a moment and try again.' });
-        return;
-      }
-      if (/email logins are disabled|email_provider_disabled/i.test(errMsg)) {
-        res.status(403).json({ error: 'Email and password sign-in is currently disabled in Supabase Authentication settings.' });
-        return;
-      }
-
-      const { data: uData } = await sb.auth.admin.getUserById(profileRow.id).catch(() => ({ data: { user: null } }));
-      const authUserObj = uData?.user;
-      const appProviders = Array.isArray(authUserObj?.app_metadata?.providers)
-        ? (authUserObj.app_metadata.providers as string[])
-        : [];
-      const identityProviders = Array.isArray(authUserObj?.identities)
-        ? authUserObj.identities.map((id) => id.provider).filter((p): p is string => Boolean(p))
-        : [];
-      const allProviders = new Set([...appProviders, ...identityProviders]);
-      if (allProviders.has('google') && !allProviders.has('email')) {
-        res.status(401).json({
-          error: 'This email is linked via Google Sign-In without an email password yet. Sign in with Google or use Forgot Password to set one.',
-          code: 'GOOGLE_ONLY_ACCOUNT',
-        });
-        return;
-      }
-      recordAccountFailure(lockoutKey, cleanEmail);
-      res.status(401).json({ error: 'Invalid credentials' });
-      return;
-    }
-    profile = profileRow as AuthUser;
   }
 
   if (!profile) {
@@ -2367,9 +2796,8 @@ app.post('/api/auth/login', loginLimiter, asyncHandler(async (req, res) => {
   }
 
   if (!profile.is_active) {
-    if (profile.role === 'student' || profile.role === 'teacher' || profile.role === 'guardian') {
-      const table =
-        profile.role === 'student' ? 'students' : profile.role === 'teacher' ? 'teachers' : 'guardians';
+    if (profile.role === 'student' || profile.role === 'guardian') {
+      const table = profile.role === 'student' ? 'students' : 'guardians';
       const { data: linked } = await sb.from(table).select('id').eq('profile_id', profile.id).maybeSingle();
       if (!linked) {
         res.status(403).json({
@@ -2383,7 +2811,7 @@ app.post('/api/auth/login', loginLimiter, asyncHandler(async (req, res) => {
     return;
   }
 
-  clearAccountFailure(lockoutKey, cleanEmail);
+  clearAccountFailure(lockoutKey, looksLikeStudentCode ? cleanCode : cleanEmail);
   const tv = await getProfileTokenVersion(sb, profile.id);
   const token = signToken({
     id: profile.id,
@@ -2461,11 +2889,11 @@ app.post('/api/auth/change-password', authenticate, asyncHandler<AuthRequest>(as
   if (req.user!.role === 'guardian' && req.user!.guardian_id) {
     const gAuth = await getGuardianAuth(sb, req.user!.guardian_id);
     if (gAuth) {
-      if (!verifyVaultPassword(currentPassword, gAuth.password_salt, gAuth.password_hash)) {
+      if (!(await verifyVaultPassword(currentPassword, gAuth.password_salt, gAuth.password_hash))) {
         res.status(401).json({ error: 'Current password is incorrect.' });
         return;
       }
-      const { salt, hash } = hashVaultPassword(newPassword);
+      const { salt, hash } = await hashVaultPassword(newPassword);
       await saveGuardianAuth(sb, {
         ...gAuth,
         password_salt: salt,
@@ -2509,6 +2937,29 @@ app.post('/api/auth/change-password', authenticate, asyncHandler<AuthRequest>(as
     return;
   }
 
+  if (req.user!.role === 'student') {
+    const { data: stu } = await sb
+      .from('students')
+      .select('id, student_code')
+      .eq('profile_id', req.user!.id)
+      .is('deleted_at', null)
+      .maybeSingle();
+    if (stu) {
+      const existingCodeAuth = await getStudentCodeAuth(sb, Number(stu.id));
+      const { salt, hash } = await hashVaultPassword(newPassword);
+      await saveStudentCodeAuth(sb, {
+        ...(existingCodeAuth || {}),
+        student_id: Number(stu.id),
+        student_code: String(stu.student_code),
+        has_custom_password: true,
+        allow_code_login: existingCodeAuth ? existingCodeAuth.allow_code_login !== false : true,
+        password_salt: salt,
+        password_hash: hash,
+        updated_at: new Date().toISOString(),
+      });
+    }
+  }
+
   const nextTv = await bumpProfileTokenVersion(sb, req.user!.id);
   const freshToken = signToken({
     id: req.user!.id,
@@ -2517,8 +2968,273 @@ app.post('/api/auth/change-password', authenticate, asyncHandler<AuthRequest>(as
     exp: Date.now() + SESSION_TTL_MS,
   });
   setSessionCookie(req, res, freshToken);
+  invalidateDashboardCaches();
   await writeAuditLog(req.user!.id, auditActorName(req.user!), 'CHANGE_PASSWORD', 'profile', req.user!.id, {});
   res.json({ ok: true, token: freshToken });
+}));
+
+app.post('/api/auth/set-initial-password', authenticate, requireRole('student'), loginLimiter, asyncHandler<AuthRequest>(async (req, res) => {
+  const schema = z.object({
+    newPassword: z.string().min(8, 'Password must be at least 8 characters').max(128),
+    allowCodeLogin: z.boolean().optional().default(true),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'كلمة المرور يجب أن لا تقل عن 8 أحرف. / Password must be at least 8 characters.' });
+    return;
+  }
+
+  const { newPassword, allowCodeLogin } = parsed.data;
+  const sb = requireSupabaseAdmin();
+
+  const { data: stu } = await sb
+    .from('students')
+    .select('id, student_code')
+    .eq('profile_id', req.user!.id)
+    .is('deleted_at', null)
+    .maybeSingle();
+
+  if (!stu) {
+    res.status(404).json({ error: 'Student account not found.' });
+    return;
+  }
+
+  const existingCodeAuth = await getStudentCodeAuth(sb, Number(stu.id));
+  if (existingCodeAuth?.has_custom_password) {
+    res.status(403).json({
+      error: 'تم تعيين كلمة مرور خاصة لهذا الحساب مسبقاً. لتغييرها استخدم نموذج تغيير كلمة المرور مع إدخال كلمة المرور الحالية. / A custom password is already set; use Change Password with your current password.',
+      code: 'PASSWORD_ALREADY_SET',
+    });
+    return;
+  }
+
+  const { salt, hash } = await hashVaultPassword(newPassword);
+  const nowIso = new Date().toISOString();
+
+  await sb.auth.admin.updateUserById(req.user!.id, { password: newPassword }).catch(() => {});
+  await saveStudentCodeAuth(sb, {
+    ...(existingCodeAuth || {}),
+    student_id: Number(stu.id),
+    student_code: String(stu.student_code),
+    has_custom_password: true,
+    allow_code_login: allowCodeLogin,
+    password_salt: salt,
+    password_hash: hash,
+    first_password_set_at: existingCodeAuth?.first_password_set_at || nowIso,
+    updated_at: nowIso,
+  });
+
+  const nextTv = await bumpProfileTokenVersion(sb, req.user!.id);
+  const freshToken = signToken({
+    id: req.user!.id,
+    role: 'student',
+    tv: nextTv,
+    exp: Date.now() + SESSION_TTL_MS,
+  });
+  setSessionCookie(req, res, freshToken);
+  invalidateDashboardCaches();
+  await writeAuditLog(req.user!.id, auditActorName(req.user!), 'SET_INITIAL_PASSWORD', 'student', stu.id, {
+    allow_code_login: allowCodeLogin,
+  });
+  res.json({ ok: true, token: freshToken, hasCustomPassword: true, allowCodeLogin });
+}));
+
+app.post('/api/family/code-login-preference', authenticate, requireRole('student', 'guardian'), asyncHandler<AuthRequest>(async (req, res) => {
+  const schema = z.object({
+    allowCodeLogin: z.boolean(),
+    studentId: z.coerce.number().int().positive().optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid preference payload.' });
+    return;
+  }
+
+  const sb = requireSupabaseAdmin();
+  const targetIds: Array<{ id: number; student_code: string }> = [];
+  if (req.user!.role === 'student') {
+    const { data: stu } = await sb
+      .from('students')
+      .select('id, student_code')
+      .eq('profile_id', req.user!.id)
+      .is('deleted_at', null)
+      .maybeSingle();
+    if (stu) targetIds.push({ id: Number(stu.id), student_code: String(stu.student_code) });
+  } else {
+    const guardian = await findGuardianForUser(sb, req.user!);
+    if (guardian) {
+      let query = sb
+        .from('students')
+        .select('id, student_code')
+        .eq('guardian_id', guardian.id)
+        .is('deleted_at', null);
+      if (parsed.data.studentId) query = query.eq('id', parsed.data.studentId);
+      const { data: children } = await query;
+      for (const c of (children || []) as Array<{ id: number; student_code: string }>) {
+        targetIds.push({ id: Number(c.id), student_code: String(c.student_code) });
+      }
+    }
+  }
+
+  if (targetIds.length === 0) {
+    res.status(404).json({ error: 'Student account not found.' });
+    return;
+  }
+
+  for (const item of targetIds) {
+    const existing = await getStudentCodeAuth(sb, item.id);
+    if (!parsed.data.allowCodeLogin && !existing?.has_custom_password) {
+      res.status(400).json({
+        error: 'يرجى تعيين كلمة مرور خاصة أولاً قبل إيقاف الدخول بكود الطالب. / Please set a custom password first before disabling code login.',
+      });
+      return;
+    }
+    await saveStudentCodeAuth(sb, {
+      ...(existing || {}),
+      student_id: item.id,
+      student_code: item.student_code,
+      has_custom_password: Boolean(existing?.has_custom_password),
+      allow_code_login: parsed.data.allowCodeLogin,
+      password_salt: existing?.password_salt || '',
+      password_hash: existing?.password_hash || '',
+      updated_at: new Date().toISOString(),
+    });
+  }
+
+  invalidateDashboardCaches();
+  res.json({ ok: true, allowCodeLogin: parsed.data.allowCodeLogin });
+}));
+
+app.post('/api/family/pin', authenticate, requireRole('student', 'guardian'), loginLimiter, asyncHandler<AuthRequest>(async (req, res) => {
+  const schema = z.object({
+    pin: z.string().trim().regex(/^\d{4}$/, 'رمز التحقق يجب أن يتكون من 4 أرقام فقط.'),
+    studentId: z.coerce.number().int().positive().optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'رمز التحقق (PIN) يجب أن يتكون من 4 أرقام بالضبط. / PIN must be 4 digits.' });
+    return;
+  }
+
+  const cleanPin = parsed.data.pin.trim();
+  if (isWeakStudentPin(cleanPin)) {
+    res.status(400).json({
+      error: 'يرجى اختيار رمز تحقق أقوى وتجنب الأرقام المتكررة أو المتسلسلة مثل 0000 أو 1234. / Please choose a stronger 4-digit PIN.',
+    });
+    return;
+  }
+
+  const sb = requireSupabaseAdmin();
+  let targetStudent: { id: number; student_code: string } | null = null;
+  if (req.user!.role === 'student') {
+    const { data: stu } = await sb
+      .from('students')
+      .select('id, student_code')
+      .eq('profile_id', req.user!.id)
+      .is('deleted_at', null)
+      .maybeSingle();
+    if (stu) targetStudent = { id: Number(stu.id), student_code: String(stu.student_code) };
+  } else {
+    const guardian = await findGuardianForUser(sb, req.user!);
+    if (guardian) {
+      let query = sb
+        .from('students')
+        .select('id, student_code')
+        .eq('guardian_id', guardian.id)
+        .is('deleted_at', null)
+        .order('id', { ascending: true });
+      if (parsed.data.studentId) query = query.eq('id', parsed.data.studentId);
+      const { data: child } = await query.limit(1).maybeSingle();
+      if (child) targetStudent = { id: Number(child.id), student_code: String(child.student_code) };
+    }
+  }
+
+  if (!targetStudent) {
+    res.status(404).json({ error: 'Student account not found.' });
+    return;
+  }
+
+  const existing = await getStudentCodeAuth(sb, targetStudent.id);
+  const { salt, hash } = await hashVaultPassword(cleanPin);
+  const nowIso = new Date().toISOString();
+  await saveStudentCodeAuth(sb, {
+    ...(existing || {}),
+    student_id: targetStudent.id,
+    student_code: targetStudent.student_code,
+    has_custom_password: Boolean(existing?.has_custom_password),
+    allow_code_login: existing ? existing.allow_code_login !== false : true,
+    pin_salt: salt,
+    pin_hash: hash,
+    pin_updated_at: nowIso,
+    updated_at: nowIso,
+  });
+
+  invalidateDashboardCaches();
+  await writeAuditLog(req.user!.id, auditActorName(req.user!), 'SET_STUDENT_PIN', 'student', targetStudent.id, {});
+  res.json({ ok: true, student_id: targetStudent.id, has_pin: true });
+}));
+
+app.post('/api/family/honor-privacy', authenticate, requireRole('student', 'guardian'), asyncHandler<AuthRequest>(async (req, res) => {
+  const schema = z.object({
+    studentId: z.coerce.number().int().positive().optional(),
+    honor_roll_consent: z.boolean(),
+    honor_roll_show_photo: z.boolean().optional().default(false),
+    honor_roll_display_mode: z.enum(['first_name', 'full_name']).optional().default('first_name'),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid privacy preferences payload.' });
+    return;
+  }
+
+  const sb = requireSupabaseAdmin();
+  let targetStudentId: number | null = null;
+  if (req.user!.role === 'student') {
+    const { data: stu } = await sb
+      .from('students')
+      .select('id')
+      .eq('profile_id', req.user!.id)
+      .is('deleted_at', null)
+      .maybeSingle();
+    if (stu) targetStudentId = Number(stu.id);
+  } else {
+    const guardian = await findGuardianForUser(sb, req.user!);
+    if (guardian) {
+      let query = sb
+        .from('students')
+        .select('id')
+        .eq('guardian_id', guardian.id)
+        .is('deleted_at', null)
+        .order('id', { ascending: true });
+      if (parsed.data.studentId) query = query.eq('id', parsed.data.studentId);
+      const { data: child } = await query.limit(1).maybeSingle();
+      if (child) targetStudentId = Number(child.id);
+    }
+  }
+
+  if (!targetStudentId) {
+    res.status(404).json({ error: 'Student account not found.' });
+    return;
+  }
+
+  const consent = Boolean(parsed.data.honor_roll_consent);
+  const record: StudentPrivacyRecord = {
+    student_id: targetStudentId,
+    honor_roll_consent: consent,
+    honor_roll_show_photo: consent ? Boolean(parsed.data.honor_roll_show_photo) : false,
+    honor_roll_display_mode: parsed.data.honor_roll_display_mode,
+    updated_by: req.user!.id,
+    updated_at: new Date().toISOString(),
+  };
+  await saveStudentPrivacy(sb, record);
+  invalidateOverviewCache();
+  invalidateDashboardCaches();
+  await writeAuditLog(req.user!.id, auditActorName(req.user!), 'UPDATE_HONOR_PRIVACY', 'student', targetStudentId, {
+    honor_roll_consent: record.honor_roll_consent,
+    honor_roll_show_photo: record.honor_roll_show_photo,
+    honor_roll_display_mode: record.honor_roll_display_mode,
+  });
+  res.json({ ok: true, student_id: targetStudentId, privacy: normalizeStudentPrivacy(record) });
 }));
 
 app.post('/api/auth/forgot-password', loginLimiter, asyncHandler(async (req, res) => {
@@ -2823,7 +3539,7 @@ app.post('/api/auth/register-guardian', guardianVerifyLimiter, asyncHandler(asyn
   }
 
   const nowIso = new Date().toISOString();
-  const { salt, hash } = hashVaultPassword(parsed.data.password);
+  const { salt, hash } = await hashVaultPassword(parsed.data.password);
   const reqId = generateApplicationId();
 
   try {
@@ -2887,262 +3603,9 @@ app.post('/api/auth/register-guardian', guardianVerifyLimiter, asyncHandler(asyn
   });
 }));
 
-// Ephemeral single-use OAuth handoff store for cross-site iframe / COOP popup fallback
-const oauthHandoffMap = new Map<string, { access_token?: string; error?: string; expiresAt: number }>();
-const OAUTH_HANDOFF_TTL_MS = 120_000;
-const oauthHandoffReadLimiter = createRateLimiter('oauth-handoff-read', 5 * 60 * 1000, 180);
-
-function pruneOauthHandoffMap() {
-  const now = Date.now();
-  for (const [k, v] of oauthHandoffMap.entries()) {
-    if (v.expiresAt <= now) oauthHandoffMap.delete(k);
-  }
-  while (oauthHandoffMap.size > 500) {
-    const oldest = oauthHandoffMap.keys().next().value;
-    if (!oldest) break;
-    oauthHandoffMap.delete(oldest);
-  }
-}
-
-app.post('/api/auth/oauth-handoff', loginLimiter, (req, res) => {
-  const schema = z.object({
-    state: z.string().regex(/^[a-zA-Z0-9_-]{16,96}$/),
-    access_token: z.string().max(8192).optional(),
-    error: z.string().max(300).optional(),
-  });
-  const parsed = schema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: 'Invalid OAuth handoff payload' });
-    return;
-  }
-  pruneOauthHandoffMap();
-  oauthHandoffMap.set(parsed.data.state, {
-    access_token: parsed.data.access_token,
-    error: parsed.data.error,
-    expiresAt: Date.now() + OAUTH_HANDOFF_TTL_MS,
-  });
-  res.json({ ok: true });
+app.all(['/api/auth/google', '/api/auth/oauth-handoff', '/api/auth/oauth-handoff/:state', '/auth/google-callback', '/auth/google-callback.js'], (_req, res) => {
+  res.status(410).json({ error: 'Google OAuth sign-in has been disabled on this platform.' });
 });
-
-app.get('/api/auth/oauth-handoff/:state', oauthHandoffReadLimiter, (req, res) => {
-  const state = String(req.params.state || '');
-  if (!/^[a-zA-Z0-9_-]{16,96}$/.test(state)) {
-    res.status(400).json({ error: 'Invalid state' });
-    return;
-  }
-  pruneOauthHandoffMap();
-  const entry = oauthHandoffMap.get(state);
-  if (!entry) {
-    res.json({ ready: false });
-    return;
-  }
-  oauthHandoffMap.delete(state);
-  res.setHeader('Cache-Control', 'no-store');
-  res.json({
-    ready: true,
-    access_token: entry.access_token || null,
-    error: entry.error || null,
-  });
-});
-
-app.get('/auth/google-callback.js', (_req, res) => {
-  res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
-  res.setHeader('Cache-Control', 'no-store');
-  res.send(`(function(){
-  var closeBtn = document.getElementById('close-btn');
-  if (closeBtn) {
-    closeBtn.addEventListener('click', function(){ try { window.close(); } catch(e){} });
-  }
-  var hashParams = new URLSearchParams((window.location.hash || '').replace(/^#/, ''));
-  var queryParams = new URLSearchParams(window.location.search || '');
-  var state = queryParams.get('oauth_state') || '';
-  var accessToken = hashParams.get('access_token') || '';
-  var errorMsg = queryParams.get('error_description') || queryParams.get('error') || hashParams.get('error_description') || hashParams.get('error') || '';
-  var payload = { type: 'NB_GOOGLE_OAUTH', state: state, access_token: accessToken, error: errorMsg };
-
-  var titleEl = document.getElementById('title');
-  var msgEl = document.getElementById('msg');
-  if (errorMsg) {
-    if (titleEl) titleEl.textContent = 'تعذر إتمام تسجيل الدخول عبر Google';
-    if (msgEl) msgEl.textContent = errorMsg;
-  } else if (accessToken) {
-    if (titleEl) titleEl.textContent = 'تم التحقق من حساب Google بنجاح';
-    if (msgEl) msgEl.textContent = 'يمكنك العودة إلى نافذة المنصة أو إغلاق هذه النافذة.';
-  } else {
-    if (titleEl) titleEl.textContent = 'لم يتم استلام رمز التحقق';
-    if (msgEl) msgEl.textContent = 'يرجى إغلاق النافذة والمحاولة مرة أخرى.';
-    payload.error = 'Missing access token from Google OAuth callback.';
-  }
-
-  try {
-    if (window.opener && !window.opener.closed) {
-      window.opener.postMessage(payload, window.location.origin);
-    }
-  } catch (e) {}
-  try {
-    if (typeof BroadcastChannel !== 'undefined') {
-      var ch = new BroadcastChannel('nb_google_oauth');
-      ch.postMessage(payload);
-      ch.close();
-    }
-  } catch (e) {}
-
-  if (state && /^[a-zA-Z0-9_-]{16,96}$/.test(state)) {
-    fetch('/api/auth/oauth-handoff', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ state: state, access_token: accessToken || undefined, error: payload.error || undefined }),
-      keepalive: true
-    }).catch(function(){}).finally(function(){
-      setTimeout(function(){ try { window.close(); } catch(e){} }, 350);
-    });
-  } else {
-    setTimeout(function(){ try { window.close(); } catch(e){} }, 350);
-  }
-})();`);
-});
-
-app.get(['/auth/google-callback', '/auth/google-callback/'], (_req, res) => {
-  res.setHeader('Content-Type', 'text/html; charset=utf-8');
-  res.setHeader('Cache-Control', 'no-store');
-  res.send(`<!doctype html>
-<html lang="ar" dir="rtl">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>Google Sign-In — أكاديمية نور وبيان</title>
-  <style>
-    body{font-family:system-ui,-apple-system,sans-serif;background:#FAF8F3;color:#0F213E;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:24px;text-align:center}
-    .box{max-width:400px;background:#fff;border:1px solid #E5DEC9;border-radius:16px;padding:28px;box-shadow:0 8px 30px rgba(15,33,62,.06)}
-    h1{font-size:18px;margin:0 0 10px}
-    p{font-size:14px;color:#475569;margin:0 0 18px;line-height:1.6}
-    button{background:#0F766E;color:#fff;border:0;border-radius:10px;padding:10px 18px;font-weight:700;font-size:13px;cursor:pointer}
-  </style>
-</head>
-<body>
-  <div class="box">
-    <h1 id="title">جاري إتمام التحقق من حساب Google...</h1>
-    <p id="msg">سيتم إرجاعك تلقائياً إلى المنصة خلال لحظات.</p>
-    <button id="close-btn" type="button">إغلاق النافذة</button>
-  </div>
-  <script src="/auth/google-callback.js"></script>
-</body>
-</html>`);
-});
-
-app.post('/api/auth/google', loginLimiter, asyncHandler(async (req, res) => {
-  const schema = z.object({
-    access_token: z.string().min(20).max(8192),
-    intent: z.enum(['login', 'prefill']).default('login'),
-    portalRole: z.enum(['student', 'teacher', 'guardian', 'admin']).optional(),
-  });
-  const parsed = schema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: 'Invalid Google OAuth token payload.' });
-    return;
-  }
-
-  const sb = requireSupabaseAdmin();
-  const verified = await verifyVerifiedGoogleToken(sb, parsed.data.access_token);
-  if (!verified) {
-    res.status(401).json({ error: 'Invalid, unverified, or non-Google session token.' });
-    return;
-  }
-
-  const cleanEmail = verified.email;
-  const googleName = verified.fullName;
-
-  if (parsed.data.intent === 'prefill') {
-    res.json({
-      status: 'prefill',
-      googleProfile: {
-        email: cleanEmail,
-        full_name: googleName,
-      },
-    });
-    return;
-  }
-
-  const { data: profile } = await sb
-    .from('profiles')
-    .select('id, email, full_name, role, is_active, preferred_lang')
-    .eq('email', cleanEmail)
-    .is('deleted_at', null)
-    .maybeSingle();
-
-  if (!profile) {
-    res.json({
-      status: 'needs_registration',
-      googleProfile: {
-        email: cleanEmail,
-        full_name: googleName,
-      },
-    });
-    return;
-  }
-
-  if (parsed.data.portalRole === 'teacher' || profile.role === 'teacher') {
-    res.status(403).json({
-      error: 'Teacher portal sign-in is disabled.',
-      code: 'TEACHER_PORTAL_DISABLED',
-    });
-    return;
-  }
-
-  if (parsed.data.portalRole === 'guardian' && profile.role === 'student') {
-    res.status(403).json({
-      error: 'Please sign in to the Guardian Portal using the dedicated Guardian password set during activation.',
-      code: 'GUARDIAN_PASSWORD_REQUIRED',
-    });
-    return;
-  }
-
-  if (parsed.data.portalRole && parsed.data.portalRole !== profile.role) {
-    res.status(403).json({
-      error: 'This account is registered under a different portal role. Please select the matching role tab above.',
-      code: 'PORTAL_ROLE_MISMATCH',
-    });
-    return;
-  }
-
-  if (!profile.is_active) {
-    if (profile.role === 'student' || profile.role === 'teacher' || profile.role === 'guardian') {
-      const table =
-        profile.role === 'student' ? 'students' : profile.role === 'teacher' ? 'teachers' : 'guardians';
-      const { data: linked } = await sb.from(table).select('id').eq('profile_id', profile.id).maybeSingle();
-      if (!linked) {
-        res.status(403).json({
-          error: 'Your application is pending administrator approval. Please wait until your account is activated.',
-          code: 'APPLICATION_PENDING',
-        });
-        return;
-      }
-    }
-    res.status(403).json({ error: 'Account is disabled. Please contact academy administration.' });
-    return;
-  }
-
-  const tv = await getProfileTokenVersion(sb, profile.id);
-  const token = signToken({ id: profile.id, role: profile.role, tv, exp: Date.now() + SESSION_TTL_MS });
-  setSessionCookie(req, res, token);
-
-  await writeAuditLog(profile.id, auditActorName(profile), 'LOGIN_GOOGLE_OAUTH', 'profile', profile.id, {
-    masked_email: maskEmail(cleanEmail),
-    role: profile.role,
-  });
-
-  res.json({
-    status: 'authenticated',
-    token,
-    user: {
-      id: profile.id,
-      email: profile.email,
-      full_name: profile.full_name,
-      role: profile.role,
-      preferred_lang: profile.preferred_lang,
-    },
-  });
-}));
 
 app.get('/api/notifications', authenticate, asyncHandler<AuthRequest>(async (req, res) => {
   const sb = requireSupabaseAdmin();
@@ -3197,6 +3660,7 @@ app.get('/api/student/dashboard', authenticate, requireRole('student'), asyncHan
     guardian_name: grd?.full_name ?? null,
     guardian_phone: grd?.phone ?? null,
     guardian_email: grd?.email ?? null,
+    photo_url: buildPrivateStudentPhotoUrl(Number(studentBase.id), Boolean(await getStudentPhotoMeta(sb, Number(studentBase.id)))),
   };
 
   const { data: enrollRows } = await sb
@@ -3463,9 +3927,562 @@ app.get('/api/student/dashboard', authenticate, requireRole('student'), asyncHan
   res.json(payload);
 }));
 
-app.post('/api/student/games/progress', authenticate, requireRole('student'), asyncHandler<AuthRequest>(async (req, res) => {
+app.get('/api/family/dashboard', authenticate, requireRole('student', 'guardian'), asyncHandler<AuthRequest>(async (req, res) => {
+  const cacheKey = `family:${req.user!.role}:${req.user!.id}:${req.user!.guardian_id || ''}`;
+  const cachedPayload = getCachedRoleDashboard<Record<string, unknown>>(cacheKey);
+  if (cachedPayload) {
+    res.json(cachedPayload);
+    return;
+  }
+
+  const sb = requireSupabaseAdmin();
+  let guardian: { id: number; profile_id: string | null; full_name: string; phone: string; email: string; relation: string } | null = null;
+  let children: Array<Record<string, unknown> & { id: number; student_code: string }> = [];
+
+  if (req.user!.role === 'guardian') {
+    guardian = await findGuardianForUser(sb, req.user!);
+    if (!guardian) {
+      res.status(404).json({ error: 'Guardian profile not linked yet' });
+      return;
+    }
+    const { data: childRows } = await sb
+      .from('students')
+      .select('*, levels(name_ar, name_en, code), guardians(full_name, phone, email)')
+      .eq('guardian_id', guardian.id)
+      .is('deleted_at', null)
+      .order('id', { ascending: true });
+
+    children = (childRows || []).map((s: Record<string, unknown>) => {
+      const l = s.levels as { name_ar?: string; name_en?: string; code?: string } | null;
+      const g = s.guardians as { full_name?: string; phone?: string; email?: string } | null;
+      const { levels: _l, guardians: _g, ...rest } = s;
+      return {
+        ...rest,
+        id: Number(rest.id),
+        student_code: String(rest.student_code || ''),
+        level_name_ar: l?.name_ar ?? null,
+        level_name_en: l?.name_en ?? null,
+        level_code: l?.code ?? null,
+        guardian_name: g?.full_name ?? guardian?.full_name ?? null,
+        guardian_phone: g?.phone ?? guardian?.phone ?? null,
+        guardian_email: g?.email ?? guardian?.email ?? null,
+      };
+    });
+  } else {
+    const { data: studentRow } = await sb
+      .from('students')
+      .select('*, levels(name_ar, name_en, code), guardians(id, profile_id, full_name, phone, email, relation)')
+      .eq('profile_id', req.user!.id)
+      .is('deleted_at', null)
+      .maybeSingle();
+
+    if (!studentRow) {
+      res.status(404).json({ error: 'Student profile not linked yet' });
+      return;
+    }
+
+    const lvl = studentRow.levels as { name_ar?: string; name_en?: string; code?: string } | null;
+    const grd = studentRow.guardians as { id?: number; profile_id?: string | null; full_name?: string; phone?: string; email?: string; relation?: string } | null;
+    const { levels: _sl, guardians: _sg, ...studentBase } = studentRow as Record<string, unknown>;
+    if (grd?.id) {
+      guardian = {
+        id: Number(grd.id),
+        profile_id: grd.profile_id || null,
+        full_name: String(grd.full_name || ''),
+        phone: String(grd.phone || ''),
+        email: String(grd.email || ''),
+        relation: String(grd.relation || 'ولي أمر'),
+      };
+    }
+    children = [
+      {
+        ...studentBase,
+        id: Number(studentBase.id),
+        student_code: String(studentBase.student_code || ''),
+        level_name_ar: lvl?.name_ar ?? null,
+        level_name_en: lvl?.name_en ?? null,
+        level_code: lvl?.code ?? null,
+        guardian_name: grd?.full_name ?? null,
+        guardian_phone: grd?.phone ?? null,
+        guardian_email: grd?.email ?? null,
+      },
+    ];
+  }
+
+  const childIds = children.map((c) => c.id);
+  const [photoMetasMap, codeAuthsMap, privaciesMap] = await Promise.all([
+    listStudentPhotoMetas(sb),
+    listStudentCodeAuths(sb),
+    listStudentPrivacies(sb),
+  ]);
+  const studentPhotos: Record<number, string | null> = {};
+  const childPrivacies: Record<number, ReturnType<typeof normalizeStudentPrivacy>> = {};
+  const enrichedChildren = children.map((c) => {
+    const pUrl = buildPrivateStudentPhotoUrl(c.id, photoMetasMap.has(c.id));
+    studentPhotos[c.id] = pUrl;
+    const priv = normalizeStudentPrivacy(privaciesMap.get(c.id));
+    childPrivacies[c.id] = priv;
+    const cAuth = codeAuthsMap.get(c.id);
+    return {
+      ...c,
+      photo_url: pUrl,
+      has_pin: Boolean(cAuth?.pin_hash && cAuth?.pin_salt),
+      privacy: priv,
+    };
+  });
+
+  if (!childIds.length) {
+    const emptyPayload = {
+      portalType: 'family',
+      guardian,
+      children: [],
+      student: null,
+      studentPhotos,
+      childPrivacies,
+      privacy: normalizeStudentPrivacy(null),
+      codeAuthStatus: {
+        has_custom_password: true,
+        allow_code_login: false,
+        has_pin: false,
+      },
+      enrollments: [],
+      lessons: [],
+      lessonLinks: [],
+      attendance: [],
+      exams: [],
+      examResults: [],
+      recitations: [],
+      evaluations: [],
+      announcements: [],
+      certificates: [],
+      games: [],
+    };
+    setCachedRoleDashboard(cacheKey, emptyPayload);
+    res.json(emptyPayload);
+    return;
+  }
+
+  const primaryStudent = enrichedChildren[0];
+  const [
+    enrollRes,
+    attendRes,
+    examResultsRes,
+    recitationsRes,
+    evaluationsRes,
+    allAnnouncementsRes,
+    annTargetsRes,
+    certificatesRes,
+    gamesRes,
+    gameProgressRes,
+    lessonMetasMap,
+    primaryCodeAuth,
+  ] = await Promise.all([
+    sb
+      .from('enrollments')
+      .select('*, courses!inner(title_ar, title_en, schedule_ar, schedule_en, deleted_at, teachers(name_ar, name_en))')
+      .in('student_id', childIds)
+      .is('deleted_at', null)
+      .is('courses.deleted_at', null),
+    sb.from('attendance').select('*, lessons(title_ar, title_en, lesson_date)').in('student_id', childIds),
+    sb
+      .from('exam_results')
+      .select('*, exams!inner(title_ar, title_en, exam_date, max_score, deleted_at, courses(title_ar, title_en))')
+      .in('student_id', childIds)
+      .is('exams.deleted_at', null),
+    sb
+      .from('recitations')
+      .select('*, courses(title_ar, title_en)')
+      .in('student_id', childIds)
+      .order('recorded_at', { ascending: false }),
+    sb
+      .from('evaluations')
+      .select('*, courses(title_ar, title_en)')
+      .in('student_id', childIds)
+      .order('created_at', { ascending: false }),
+    sb.from('announcements').select('*').is('deleted_at', null).order('created_at', { ascending: false }),
+    sb.from('announcement_targets').select('announcement_id, student_id').in('student_id', childIds),
+    sb
+      .from('certificates')
+      .select('*, courses(title_ar, title_en)')
+      .in('student_id', childIds)
+      .order('issued_at', { ascending: false }),
+    sb.from('games').select('*').eq('is_active', true).order('id', { ascending: true }),
+    sb.from('game_progress').select('*').in('student_id', childIds),
+    listLessonMetas(sb),
+    getStudentCodeAuth(sb, primaryStudent.id),
+  ]);
+
+  const enrollments = (enrollRes.data || []).map((e: Record<string, unknown>) => {
+    const c = e.courses as {
+      title_ar?: string;
+      title_en?: string;
+      schedule_ar?: string;
+      schedule_en?: string;
+      teachers?: { name_ar?: string; name_en?: string } | null;
+    } | null;
+    const { courses: _c, ...rest } = e;
+    return {
+      ...rest,
+      student_id: Number(rest.student_id),
+      course_id: Number(rest.course_id),
+      title_ar: c?.title_ar ?? null,
+      title_en: c?.title_en ?? null,
+      schedule_ar: c?.schedule_ar ?? null,
+      schedule_en: c?.schedule_en ?? null,
+      teacher_name_ar: c?.teachers?.name_ar ?? null,
+      teacher_name_en: c?.teachers?.name_en ?? null,
+    };
+  });
+
+  const uniqueCourseIds = Array.from(new Set(enrollments.map((e) => e.course_id)));
+
+  const [lessonsRes, courseExamsRes] = await Promise.all([
+    uniqueCourseIds.length
+      ? sb
+          .from('lessons')
+          .select('*, courses(title_ar, title_en)')
+          .in('course_id', uniqueCourseIds)
+          .is('deleted_at', null)
+          .order('lesson_date', { ascending: true })
+          .order('start_time', { ascending: true })
+      : Promise.resolve({ data: [] }),
+    uniqueCourseIds.length
+      ? sb
+          .from('exams')
+          .select('*, courses(title_ar, title_en)')
+          .in('course_id', uniqueCourseIds)
+          .is('deleted_at', null)
+          .order('exam_date', { ascending: false })
+      : Promise.resolve({ data: [] }),
+  ]);
+
+  const lessons = (lessonsRes.data || [])
+    .map((l: Record<string, unknown>) => {
+      const c = l.courses as { title_ar?: string; title_en?: string } | null;
+      const { courses: _c, ...rest } = l;
+      const lid = Number(rest.id);
+      const lm = lessonMetasMap.get(lid);
+      return {
+        ...rest,
+        id: lid,
+        course_id: Number(rest.course_id),
+        course_title_ar: c?.title_ar ?? null,
+        course_title_en: c?.title_en ?? null,
+        weekday_ar: lm?.weekday_ar ?? '',
+        is_published: lm ? lm.is_published : true,
+        published_at: lm?.published_at ?? null,
+      };
+    })
+    .filter((l) => l.is_published);
+
+  const lessonIds = lessons.map((l) => l.id);
+
+  const attendance = (attendRes.data || [])
+    .map((a: Record<string, unknown>) => {
+      const l = a.lessons as { title_ar?: string; title_en?: string; lesson_date?: string } | null;
+      const { lessons: _l, ...rest } = a;
+      return {
+        ...rest,
+        student_id: Number(rest.student_id),
+        lesson_title_ar: l?.title_ar ?? null,
+        lesson_title_en: l?.title_en ?? null,
+        lesson_date: l?.lesson_date ?? '',
+      };
+    })
+    .sort((a, b) => String(b.lesson_date).localeCompare(String(a.lesson_date)));
+
+  const examResults = (examResultsRes.data || [])
+    .map((er: Record<string, unknown>) => {
+      const ex = er.exams as {
+        title_ar?: string;
+        title_en?: string;
+        exam_date?: string;
+        max_score?: number;
+        courses?: { title_ar?: string; title_en?: string } | null;
+      } | null;
+      const { exams: _ex, ...rest } = er;
+      return {
+        ...rest,
+        student_id: Number(rest.student_id),
+        exam_id: Number(rest.exam_id),
+        exam_title_ar: ex?.title_ar ?? null,
+        exam_title_en: ex?.title_en ?? null,
+        exam_date: ex?.exam_date ?? '',
+        max_score: ex?.max_score ?? 100,
+        course_title_ar: ex?.courses?.title_ar ?? null,
+        course_title_en: ex?.courses?.title_en ?? null,
+      };
+    })
+    .sort((a, b) => String(b.exam_date).localeCompare(String(a.exam_date)));
+
+  const recitations = (recitationsRes.data || []).map((r: Record<string, unknown>) => {
+    const c = r.courses as { title_ar?: string; title_en?: string } | null;
+    const { courses: _c, ...rest } = r;
+    return { ...rest, student_id: Number(rest.student_id), course_title_ar: c?.title_ar ?? null, course_title_en: c?.title_en ?? null };
+  });
+
+  const evaluations = (evaluationsRes.data || []).map((ev: Record<string, unknown>) => {
+    const c = ev.courses as { title_ar?: string; title_en?: string } | null;
+    const { courses: _c, ...rest } = ev;
+    return { ...rest, student_id: Number(rest.student_id), course_title_ar: c?.title_ar ?? null, course_title_en: c?.title_en ?? null };
+  });
+
+  const targetAnnIds = new Set((annTargetsRes.data || []).map((t: { announcement_id: number }) => t.announcement_id));
+  const announcements = (allAnnouncementsRes.data || []).filter((a: Record<string, unknown>) => {
+    if (a.target_scope === 'all_students') return true;
+    if (a.target_scope === 'course' && a.target_course_id && uniqueCourseIds.includes(Number(a.target_course_id))) return true;
+    if (a.target_scope === 'specific_students' && targetAnnIds.has(Number(a.id))) return true;
+    return false;
+  });
+
+  const certificates = (certificatesRes.data || []).map((cert: Record<string, unknown>) => {
+    const c = cert.courses as { title_ar?: string; title_en?: string } | null;
+    const { courses: _c, ...rest } = cert;
+    return { ...rest, student_id: Number(rest.student_id), course_title_ar: c?.title_ar ?? null, course_title_en: c?.title_en ?? null };
+  });
+
+  const progressMap = new Map<string, Record<string, unknown>>();
+  for (const gp of gameProgressRes.data || []) {
+    const rec = gp as { student_id: number; game_id: number };
+    progressMap.set(`${Number(rec.student_id)}:${Number(rec.game_id)}`, gp as Record<string, unknown>);
+  }
+  const games = (gamesRes.data || []).map((g: Record<string, unknown>) => {
+    const gp = progressMap.get(`${primaryStudent.id}:${Number(g.id)}`);
+    return {
+      ...g,
+      score: gp?.score ?? null,
+      stars: gp?.stars ?? null,
+      completed_levels: gp?.completed_levels ?? null,
+      played_at: gp?.played_at ?? null,
+    };
+  });
+
+  const resultMap = new Map<string, Record<string, unknown>>();
+  for (const er of examResults) {
+    resultMap.set(`${Number(er.exam_id)}:${Number(er.student_id)}`, er as Record<string, unknown>);
+  }
+
+  const childCoursePairs = enrollments.map((e) => ({
+    student_id: Number(e.student_id),
+    course_id: Number(e.course_id),
+  }));
+  const examConfigMap = new Map<number, ExamVaultConfig>();
+
+  const [lessonLinksRes] = await Promise.all([
+    lessonIds.length
+      ? sb.from('lesson_links').select('*').in('lesson_id', lessonIds)
+      : Promise.resolve({ data: [] }),
+    Promise.all(
+      (courseExamsRes.data || []).map(async (ex: Record<string, unknown>) => {
+        const eid = Number(ex.id);
+        examConfigMap.set(eid, await getExamVaultConfig(sb, eid));
+      })
+    ),
+  ]);
+
+  const examSubPairs: Array<{ student_id: number; course_id: number; ex: Record<string, unknown> }> = [];
+  for (const pair of childCoursePairs) {
+    const matchingExams = (courseExamsRes.data || []).filter((ex: Record<string, unknown>) => Number(ex.course_id) === pair.course_id);
+    for (const ex of matchingExams) {
+      examSubPairs.push({ student_id: pair.student_id, course_id: pair.course_id, ex: ex as Record<string, unknown> });
+    }
+  }
+
+  const nowMs = Date.now();
+  const exams = await Promise.all(
+    examSubPairs.map(async ({ student_id, ex }) => {
+      const eid = Number(ex.id);
+      const c = ex.courses as { title_ar?: string; title_en?: string } | null;
+      const { courses: _c, ...rest } = ex;
+      const cfg = examConfigMap.get(eid)!;
+      const [sub, attempt] = await Promise.all([
+        getExamSubmission(sb, eid, student_id),
+        getExamAttempt(sb, eid, student_id),
+      ]);
+      const resultRow = resultMap.get(`${eid}:${student_id}`) || null;
+      const hasSubmittedOrGraded = Boolean(sub || resultRow);
+      const canRevealAnswers = Boolean(hasSubmittedOrGraded && cfg.show_answers_after_submit);
+      const limitMin = Number(cfg.time_limit_minutes || 0);
+      const remainingSeconds =
+        attempt && limitMin > 0
+          ? Math.max(0, Math.floor((new Date(attempt.expires_at).getTime() - nowMs) / 1000))
+          : limitMin > 0
+          ? limitMin * 60
+          : null;
+      const isExpired = Boolean(attempt && limitMin > 0 && new Date(attempt.expires_at).getTime() <= nowMs);
+      return {
+        ...rest,
+        id: eid,
+        student_id,
+        course_title_ar: c?.title_ar ?? null,
+        course_title_en: c?.title_en ?? null,
+        ...sanitizeExamConfigForViewer(cfg, { isPrivileged: false, canRevealAnswers }),
+        attempt: attempt
+          ? {
+              started_at: attempt.started_at,
+              expires_at: attempt.expires_at,
+              remaining_seconds: remainingSeconds,
+              is_expired: isExpired,
+            }
+          : null,
+        server_now: new Date(nowMs).toISOString(),
+        submission: sanitizeSubmissionForViewer(sub),
+        result: resultRow
+          ? {
+              score: resultRow.score,
+              feedback_ar: resultRow.feedback_ar,
+              feedback_en: resultRow.feedback_en,
+              graded_at: resultRow.graded_at,
+            }
+          : null,
+      };
+    })
+  );
+
+  const payload = {
+    portalType: 'family',
+    guardian,
+    children: enrichedChildren,
+    student: primaryStudent,
+    studentPhotos,
+    childPrivacies,
+    privacy: normalizeStudentPrivacy(privaciesMap.get(primaryStudent.id)),
+    codeAuthStatus: {
+      student_id: primaryStudent.id,
+      student_code: primaryStudent.student_code,
+      has_custom_password: Boolean(primaryCodeAuth?.has_custom_password),
+      allow_code_login: primaryCodeAuth ? primaryCodeAuth.allow_code_login !== false : true,
+      has_pin: Boolean(primaryCodeAuth?.pin_hash && primaryCodeAuth?.pin_salt),
+    },
+    enrollments,
+    lessons,
+    lessonLinks: lessonLinksRes.data || [],
+    attendance,
+    exams,
+    examResults,
+    recitations,
+    evaluations,
+    announcements,
+    certificates,
+    games,
+    gameProgress: gameProgressRes.data || [],
+  };
+  setCachedRoleDashboard(cacheKey, payload);
+  res.json(payload);
+}));
+
+app.post(
+  '/api/students/:id/photo',
+  examUploadLimiter,
+  authenticate,
+  requireRole('admin', 'student', 'guardian'),
+  express.json({ limit: '6mb' }),
+  asyncHandler<AuthRequest>(async (req, res) => {
+    const studentId = parsePositiveIntParam(req.params.id, 'student id');
+    const schema = z.object({
+      base64Data: z.string().min(16).max(8_500_000),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid student photo upload payload.' });
+      return;
+    }
+
+    const sb = requireSupabaseAdmin();
+    await assertCanManageStudentPhoto(sb, req.user!, studentId);
+
+    const rawBase64 = parsed.data.base64Data.includes(',')
+      ? parsed.data.base64Data.split(',')[1]
+      : parsed.data.base64Data;
+    const buffer = Buffer.from(rawBase64, 'base64');
+    if (buffer.length === 0 || buffer.length > 4 * 1024 * 1024) {
+      res.status(400).json({ error: 'Image size must be under 4 MB.' });
+      return;
+    }
+
+    const detected = detectImageMagicMime(buffer);
+    if (!detected) {
+      res.status(400).json({ error: 'Invalid image file. Only WebP, PNG, and JPEG are allowed.' });
+      return;
+    }
+
+    const existingMeta = await getStudentPhotoMeta(sb, studentId);
+    const uploadedPath = await uploadStudentPhotoFile(sb, studentId, buffer, detected.mime, detected.ext);
+    if (existingMeta?.storage_path && existingMeta.storage_path !== uploadedPath) {
+      await removeStudentPhotoFile(sb, existingMeta.storage_path);
+    }
+
+    await saveStudentPhotoMeta(sb, {
+      student_id: studentId,
+      storage_path: uploadedPath,
+      mime: detected.mime,
+      size_bytes: buffer.length,
+      uploaded_by: req.user!.id,
+      updated_at: new Date().toISOString(),
+    });
+
+    invalidateOverviewCache();
+    await writeAuditLog(req.user!.id, auditActorName(req.user!), 'UPLOAD_STUDENT_PHOTO', 'student', studentId, {
+      size_bytes: buffer.length,
+      mime: detected.mime,
+    });
+    res.status(201).json({
+      ok: true,
+      photo_url: buildPrivateStudentPhotoUrl(studentId, true),
+    });
+  })
+);
+
+app.delete(
+  '/api/students/:id/photo',
+  authenticate,
+  requireRole('admin', 'student', 'guardian'),
+  asyncHandler<AuthRequest>(async (req, res) => {
+    const studentId = parsePositiveIntParam(req.params.id, 'student id');
+    const sb = requireSupabaseAdmin();
+    await assertCanManageStudentPhoto(sb, req.user!, studentId);
+    await deleteStudentPhotoCascade(sb, studentId);
+    invalidateOverviewCache();
+    await writeAuditLog(req.user!.id, auditActorName(req.user!), 'DELETE_STUDENT_PHOTO', 'student', studentId, {});
+    res.json({ ok: true });
+  })
+);
+
+app.get('/api/student-photos/:id', asyncHandler(async (req, res) => {
+  const studentId = parsePositiveIntParam(req.params.id, 'student id');
+  const sb = requireSupabaseAdmin();
+  const signedToken = typeof req.query.st === 'string' ? req.query.st : '';
+
+  if (signedToken && verifyPhotoReadToken(signedToken, studentId)) {
+    // Valid scoped photo token
+  } else {
+    const viewer = await tryAuthenticateOptional(req);
+    if (!viewer) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+    await assertCanManageStudentPhoto(sb, viewer, studentId);
+  }
+
+  const meta = await getStudentPhotoMeta(sb, studentId);
+  if (!meta?.storage_path) {
+    res.status(404).json({ error: 'Student photo not found' });
+    return;
+  }
+  const file = await readStudentPhotoFile(sb, meta.storage_path);
+  if (!file) {
+    res.status(404).json({ error: 'Student photo file missing' });
+    return;
+  }
+  res.setHeader('Content-Type', meta.mime || 'image/webp');
+  res.setHeader('Cache-Control', 'private, max-age=300');
+  res.send(file);
+}));
+
+app.post('/api/student/games/progress', authenticate, requireRole('student', 'guardian'), asyncHandler<AuthRequest>(async (req, res) => {
   const schema = z.object({
     game_slug: z.string().trim().min(1).max(80).regex(/^[a-zA-Z0-9_-]+$/),
+    student_id: z.coerce.number().int().positive().optional(),
     score: z.number().int().min(0).max(1000).optional().default(0),
     stars: z.number().int().min(0).max(1000).optional().default(0),
     completed_levels: z
@@ -3482,14 +4499,24 @@ app.post('/api/student/games/progress', authenticate, requireRole('student'), as
     return;
   }
 
-  const { game_slug, score, stars, completed_levels } = parsed.data;
+  const { game_slug, student_id: requestedStudentId, score, stars, completed_levels } = parsed.data;
   const sb = requireSupabaseAdmin();
-  const [{ data: student }, { data: game }] = await Promise.all([
-    sb.from('students').select('id').eq('profile_id', req.user!.id).is('deleted_at', null).maybeSingle(),
-    sb.from('games').select('id').eq('slug', game_slug).maybeSingle(),
-  ]);
+  let targetStudent: { id: number } | null = null;
+  if (req.user!.role === 'student') {
+    const { data } = await sb.from('students').select('id').eq('profile_id', req.user!.id).is('deleted_at', null).maybeSingle();
+    targetStudent = data ? { id: Number(data.id) } : null;
+  } else {
+    const guardian = await findGuardianForUser(sb, req.user!);
+    if (guardian) {
+      let query = sb.from('students').select('id').eq('guardian_id', guardian.id).is('deleted_at', null).order('id', { ascending: true });
+      if (requestedStudentId) query = query.eq('id', requestedStudentId);
+      const { data } = await query.limit(1).maybeSingle();
+      targetStudent = data ? { id: Number(data.id) } : null;
+    }
+  }
+  const { data: game } = await sb.from('games').select('id').eq('slug', game_slug).maybeSingle();
 
-  if (!student || !game) {
+  if (!targetStudent || !game) {
     res.status(404).json({ error: 'Student or game not found' });
     return;
   }
@@ -3501,7 +4528,7 @@ app.post('/api/student/games/progress', authenticate, requireRole('student'), as
   const { data: existing } = await sb
     .from('game_progress')
     .select('id, score, stars, completed_levels')
-    .eq('student_id', student.id)
+    .eq('student_id', targetStudent.id)
     .eq('game_id', game.id)
     .maybeSingle();
 
@@ -3517,7 +4544,7 @@ app.post('/api/student/games/progress', authenticate, requireRole('student'), as
       .eq('id', existing.id);
   } else {
     await insertRowSafe('game_progress', {
-      student_id: student.id,
+      student_id: targetStudent.id,
       game_id: game.id,
       score: nextScore,
       stars: nextStars,
@@ -3526,6 +4553,7 @@ app.post('/api/student/games/progress', authenticate, requireRole('student'), as
     });
   }
 
+  invalidateDashboardCaches();
   res.json({ ok: true });
 }));
 
@@ -3905,7 +4933,7 @@ async function ensureTeacherForAdminProfile(
     qualifications_en: '',
     specialty_ar: 'إدارة وتعليم القرآن والعلوم الشرعية',
     specialty_en: 'Academy Director & Instructor',
-    avatar_url: '/assets/images/teacher_portrait_1.webp',
+    avatar_url: '',
     hourly_rate: 0,
     is_public: true,
   });
@@ -5130,7 +6158,7 @@ async function assertCanManageExam(user: AuthUser, examId: number) {
   throw new AppError(403, 'Forbidden: cannot manage exams outside your courses');
 }
 
-async function assertCanAccessExam(user: AuthUser, examId: number) {
+async function assertCanAccessExam(user: AuthUser, examId: number, requestedStudentId?: number | null) {
   const sb = requireSupabaseAdmin();
   const { data: exam } = await sb
     .from('exams')
@@ -5178,12 +6206,16 @@ async function assertCanAccessExam(user: AuthUser, examId: number) {
         .select('id')
         .eq('guardian_id', guardian.id)
         .is('deleted_at', null);
-      const childIds = (children || []).map((c: { id: number }) => c.id);
+      const childIds = (children || []).map((c: { id: number }) => Number(c.id));
       if (childIds.length) {
+        const targetChildIds =
+          requestedStudentId && childIds.includes(Number(requestedStudentId))
+            ? [Number(requestedStudentId)]
+            : childIds;
         const { data: enroll } = await sb
           .from('enrollments')
           .select('student_id')
-          .in('student_id', childIds)
+          .in('student_id', targetChildIds)
           .eq('course_id', exam.course_id)
           .is('deleted_at', null)
           .limit(1)
@@ -5508,11 +6540,12 @@ app.post(
   '/api/exams/:examId/submit-file',
   examUploadLimiter,
   authenticate,
-  requireRole('student'),
+  requireRole('student', 'guardian'),
   express.json({ limit: '14mb' }),
   asyncHandler<AuthRequest>(async (req, res) => {
     const examId = parsePositiveIntParam(req.params.examId, 'exam id');
-    const { sb, exam, studentId } = await assertCanAccessExam(req.user!, examId);
+    const reqStudentId = req.body?.student_id ? Number(req.body.student_id) : null;
+    const { sb, exam, studentId } = await assertCanAccessExam(req.user!, examId, reqStudentId);
     if (!studentId) {
       res.status(403).json({ error: 'Student profile is not linked.' });
       return;
@@ -5632,10 +6665,11 @@ app.post(
 app.post(
   '/api/exams/:examId/start',
   authenticate,
-  requireRole('student'),
+  requireRole('student', 'guardian'),
   asyncHandler<AuthRequest>(async (req, res) => {
     const examId = parsePositiveIntParam(req.params.examId, 'exam id');
-    const { sb, studentId } = await assertCanAccessExam(req.user!, examId);
+    const reqStudentId = req.body?.student_id ? Number(req.body.student_id) : null;
+    const { sb, studentId } = await assertCanAccessExam(req.user!, examId, reqStudentId);
     if (!studentId) {
       res.status(403).json({ error: 'Student profile is not linked.' });
       return;
@@ -5705,11 +6739,12 @@ app.post(
 app.post(
   '/api/exams/:examId/submit-quiz',
   authenticate,
-  requireRole('student'),
+  requireRole('student', 'guardian'),
   examUploadLimiter,
   asyncHandler<AuthRequest>(async (req, res) => {
     const examId = parsePositiveIntParam(req.params.examId, 'exam id');
-    const { sb, exam, studentId } = await assertCanAccessExam(req.user!, examId);
+    const reqStudentId = req.body?.student_id ? Number(req.body.student_id) : null;
+    const { sb, exam, studentId } = await assertCanAccessExam(req.user!, examId, reqStudentId);
     if (!studentId) {
       res.status(403).json({ error: 'Student profile is not linked.' });
       return;
@@ -6425,9 +7460,12 @@ app.get('/api/admin/students', authenticate, requireRole('admin'), asyncHandler(
     query = query.or(orParts.join(','));
   }
 
-  const { data, count, error } = await query
-    .order('id', { ascending: false })
-    .range(from, to);
+  const [{ data, count, error }, photoMetasMap, codeAuthsMap, privaciesMap] = await Promise.all([
+    query.order('id', { ascending: false }).range(from, to),
+    listStudentPhotoMetas(sb),
+    listStudentCodeAuths(sb),
+    listStudentPrivacies(sb),
+  ]);
   if (error) {
     throw new AppError(500, process.env.NODE_ENV === 'production' ? 'Failed to fetch students' : error.message);
   }
@@ -6436,6 +7474,10 @@ app.get('/api/admin/students', authenticate, requireRole('admin'), asyncHandler(
     const l = s.levels as { name_ar?: string } | null;
     const g = s.guardians as { full_name?: string; phone?: string; email?: string; profile_id?: string | null } | null;
     const { levels: _l, guardians: _g, ...rest } = s;
+    const sid = Number(rest.id);
+    const hasPhoto = photoMetasMap.has(sid);
+    const codeAuth = codeAuthsMap.get(sid);
+    const priv = normalizeStudentPrivacy(privaciesMap.get(sid));
     return {
       ...rest,
       level_name_ar: l?.name_ar ?? null,
@@ -6443,6 +7485,12 @@ app.get('/api/admin/students', authenticate, requireRole('admin'), asyncHandler(
       guardian_phone: g?.phone ?? null,
       guardian_email: g?.email ?? null,
       guardian_linked: Boolean(g?.profile_id),
+      has_photo: hasPhoto,
+      photo_url: buildPrivateStudentPhotoUrl(sid, hasPhoto),
+      has_pin: Boolean(codeAuth?.pin_hash && codeAuth?.pin_salt),
+      honor_roll_consent: priv.honor_roll_consent,
+      honor_roll_show_photo: priv.honor_roll_show_photo,
+      honor_roll_display_mode: priv.honor_roll_display_mode,
     };
   });
 
@@ -7987,7 +9035,7 @@ app.post('/api/admin/teachers', authenticate, requireRole('admin'), asyncHandler
     qualifications_en: qualifications_en || '',
     specialty_ar: cleanSpecialty,
     specialty_en: specialty_en?.trim() || cleanSpecialty,
-    avatar_url: '/assets/images/teacher_portrait_1.webp',
+    avatar_url: '',
     hourly_rate,
     is_public: true,
   });
@@ -8291,11 +9339,15 @@ async function hardDeleteStudentCascade(
     )
     .map((gr) => gr.id);
 
-  // Step 1: Delete exam vault data & guardian link requests in parallel BEFORE deleting student row
+  // Step 1: Delete exam vault data, photos, honor roll, code auth & guardian requests in parallel BEFORE deleting student row
   let cleanupFailed = 0;
   const [examVaultRes, guardianReqRes] = await Promise.allSettled([
     deleteExamDataForStudent(sb, studentId),
     deleteGuardianRequestsBatch(sb, matchingGuardianReqIds),
+    deleteStudentPhotoCascade(sb, studentId),
+    deleteHonorRollForStudent(sb, studentId),
+    deleteStudentCodeAuth(sb, studentId),
+    deleteStudentPrivacy(sb, studentId),
   ]);
   if (examVaultRes.status === 'fulfilled') {
     cleanupFailed += examVaultRes.value.failed;
@@ -8458,6 +9510,7 @@ app.post('/api/admin/students', authenticate, requireRole('admin'), asyncHandler
   });
 
   const code = await generateUniqueStudentCode();
+  const studentPin = generateStudentPin();
   const student = await insertRowSafe<{ id: number }>('students', {
     profile_id: user.id,
     guardian_id: guardian.id,
@@ -8467,6 +9520,19 @@ app.post('/api/admin/students', authenticate, requireRole('admin'), asyncHandler
     age,
     level_id,
     status: 'active',
+  });
+
+  const { salt: pinSalt, hash: pinHash } = await hashVaultPassword(studentPin);
+  const nowIso = new Date().toISOString();
+  await saveStudentCodeAuth(sb, {
+    student_id: student.id,
+    student_code: code,
+    has_custom_password: false,
+    allow_code_login: true,
+    pin_salt: pinSalt,
+    pin_hash: pinHash,
+    pin_updated_at: nowIso,
+    updated_at: nowIso,
   });
 
   if (course_id) {
@@ -8481,7 +9547,12 @@ app.post('/api/admin/students', authenticate, requireRole('admin'), asyncHandler
   await writeAuditLog(req.user!.id, req.user!.full_name, 'CREATE_STUDENT', 'student', student.id, {
     student_id: student.id,
   });
-  res.status(201).json({ id: student.id, student_code: code, temporary_password: tempPassword });
+  res.status(201).json({
+    id: student.id,
+    student_code: code,
+    student_pin: studentPin,
+    temporary_password: tempPassword,
+  });
 }));
 
 app.patch('/api/admin/students/:id', authenticate, requireRole('admin'), asyncHandler<AuthRequest>(async (req, res) => {
@@ -8601,6 +9672,335 @@ app.delete('/api/admin/students/:id', authenticate, requireRole('admin'), asyncH
   res.json(cleanupFailed > 0 ? { ok: true, warnings: { cleanup_failed: cleanupFailed } } : { ok: true });
 }));
 
+app.post('/api/admin/students/issue-missing-pins', authenticate, requireRole('admin'), asyncHandler<AuthRequest>(async (req, res) => {
+  const sb = requireSupabaseAdmin();
+  const [{ data: studentsRows }, codeAuthsMap] = await Promise.all([
+    sb.from('students').select('id, profile_id, student_code, full_name_ar').is('deleted_at', null).order('id', { ascending: true }),
+    listStudentCodeAuths(sb),
+  ]);
+
+  const missing = ((studentsRows || []) as Array<{ id: number; profile_id: string | null; student_code: string; full_name_ar: string }>).filter(
+    (s) => {
+      const rec = codeAuthsMap.get(Number(s.id));
+      return !(rec?.pin_hash && rec?.pin_salt);
+    }
+  );
+
+  const nowIso = new Date().toISOString();
+  const issued: Array<{ id: number; student_code: string; full_name_ar: string; pin: string }> = [];
+
+  for (const stu of missing) {
+    const sid = Number(stu.id);
+    const pin = generateStudentPin();
+    const { salt, hash } = await hashVaultPassword(pin);
+    const existing = codeAuthsMap.get(sid);
+    await saveStudentCodeAuth(sb, {
+      ...(existing || {}),
+      student_id: sid,
+      student_code: String(stu.student_code),
+      has_custom_password: Boolean(existing?.has_custom_password),
+      allow_code_login: existing ? existing.allow_code_login !== false : true,
+      pin_salt: salt,
+      pin_hash: hash,
+      pin_updated_at: nowIso,
+      updated_at: nowIso,
+    });
+    if (stu.profile_id) {
+      await insertRowSafe('notifications', {
+        profile_id: stu.profile_id,
+        title_ar: 'تم إصدار رمز التحقق (PIN) لدخول الطالب',
+        title_en: 'Student Login PIN Issued',
+        body_ar: `تم إصدار رمز التحقق الثنائي (PIN) لحسابك بجانب الكود (${stu.student_code}): ${pin}`,
+        body_en: `Your 4-digit login PIN for code ${stu.student_code} is: ${pin}`,
+      }).catch(() => {});
+    }
+    issued.push({
+      id: sid,
+      student_code: String(stu.student_code),
+      full_name_ar: String(stu.full_name_ar || ''),
+      pin,
+    });
+  }
+
+  invalidateDashboardCaches();
+  await writeAuditLog(req.user!.id, req.user!.full_name, 'ISSUE_MISSING_STUDENT_PINS', 'student', 'batch', {
+    count: issued.length,
+  });
+  res.json({ ok: true, count: issued.length, issued });
+}));
+
+app.post('/api/admin/students/:id/pin', authenticate, requireRole('admin'), asyncHandler<AuthRequest>(async (req, res) => {
+  const id = parsePositiveIntParam(req.params.id, 'student id');
+  const schema = z.object({
+    pin: z.string().trim().regex(/^\d{4}$/).optional(),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) {
+    res.status(400).json({ error: 'PIN must be 4 digits when manually specified.' });
+    return;
+  }
+  if (parsed.data.pin && isWeakStudentPin(parsed.data.pin)) {
+    res.status(400).json({ error: 'Please avoid weak repeating or sequential PINs like 0000 or 1234.' });
+    return;
+  }
+
+  const sb = requireSupabaseAdmin();
+  const { data: stu } = await sb
+    .from('students')
+    .select('id, profile_id, student_code, full_name_ar')
+    .eq('id', id)
+    .is('deleted_at', null)
+    .maybeSingle();
+  if (!stu) {
+    res.status(404).json({ error: 'Student not found' });
+    return;
+  }
+
+  const pin = parsed.data.pin || generateStudentPin();
+  const { salt, hash } = await hashVaultPassword(pin);
+  const existing = await getStudentCodeAuth(sb, id);
+  const nowIso = new Date().toISOString();
+  await saveStudentCodeAuth(sb, {
+    ...(existing || {}),
+    student_id: id,
+    student_code: String(stu.student_code),
+    has_custom_password: Boolean(existing?.has_custom_password),
+    allow_code_login: existing ? existing.allow_code_login !== false : true,
+    pin_salt: salt,
+    pin_hash: hash,
+    pin_updated_at: nowIso,
+    updated_at: nowIso,
+  });
+
+  if (stu.profile_id) {
+    await insertRowSafe('notifications', {
+      profile_id: stu.profile_id,
+      title_ar: 'تم تحديث رمز التحقق (PIN) الخاص بك',
+      title_en: 'Student Login PIN Updated',
+      body_ar: `تم إصدار رمز تحقق جديد (PIN) من الإدارة لحسابك (${stu.student_code}): ${pin}`,
+      body_en: `A new 4-digit login PIN has been issued for ${stu.student_code}: ${pin}`,
+    }).catch(() => {});
+  }
+
+  invalidateDashboardCaches();
+  await writeAuditLog(req.user!.id, req.user!.full_name, 'ADMIN_RESET_STUDENT_PIN', 'student', id, {});
+  res.json({ ok: true, student_id: id, student_code: stu.student_code, full_name_ar: stu.full_name_ar, pin });
+}));
+
+// ============================================================================
+// ADMIN-ONLY HONOR ROLL ROUTES (لوحة شرف الأوائل ولوحة شرف نجوم الشهر)
+// ============================================================================
+app.get('/api/admin/honor-roll', authenticate, requireRole('admin'), asyncHandler(async (_req, res) => {
+  const sb = requireSupabaseAdmin();
+  const [entries, photoMetasMap, privaciesMap, studentsRes] = await Promise.all([
+    listHonorRoll(sb),
+    listStudentPhotoMetas(sb),
+    listStudentPrivacies(sb),
+    sb
+      .from('students')
+      .select('id, student_code, full_name_ar, full_name_en, age, levels(name_ar, name_en)')
+      .is('deleted_at', null)
+      .order('id', { ascending: false })
+      .limit(500),
+  ]);
+
+  const studentsById = new Map<
+    number,
+    {
+      id: number;
+      student_code: string;
+      full_name_ar: string;
+      full_name_en: string;
+      age: number | null;
+      level_name_ar: string;
+      honor_roll_consent: boolean;
+      honor_roll_show_photo: boolean;
+      honor_roll_display_mode: 'first_name' | 'full_name';
+    }
+  >();
+  const studentOptions = ((studentsRes.data || []) as Array<Record<string, unknown>>).map((s) => {
+    const l = s.levels as { name_ar?: string } | null;
+    const sid = Number(s.id);
+    const hasPhoto = photoMetasMap.has(sid);
+    const priv = normalizeStudentPrivacy(privaciesMap.get(sid));
+    const info = {
+      id: sid,
+      student_code: String(s.student_code || ''),
+      full_name_ar: String(s.full_name_ar || ''),
+      full_name_en: String(s.full_name_en || ''),
+      age: s.age != null ? Number(s.age) : null,
+      level_name_ar: String(l?.name_ar || ''),
+      honor_roll_consent: priv.honor_roll_consent,
+      honor_roll_show_photo: priv.honor_roll_show_photo,
+      honor_roll_display_mode: priv.honor_roll_display_mode,
+    };
+    studentsById.set(sid, info);
+    return {
+      ...info,
+      has_photo: hasPhoto,
+      photo_url: buildPrivateStudentPhotoUrl(sid, hasPhoto),
+    };
+  });
+
+  const items = entries
+    .map((h) => {
+      const stu = studentsById.get(h.student_id);
+      if (!stu) return null;
+      const hasPhoto = photoMetasMap.has(h.student_id);
+      return {
+        ...h,
+        student_name_ar: stu.full_name_ar,
+        student_name_en: stu.full_name_en,
+        student_code: stu.student_code,
+        age: stu.age,
+        has_photo: hasPhoto,
+        photo_url: buildPrivateStudentPhotoUrl(h.student_id, hasPhoto),
+        honor_roll_consent: stu.honor_roll_consent,
+        honor_roll_show_photo: stu.honor_roll_show_photo,
+        honor_roll_display_mode: stu.honor_roll_display_mode,
+        can_publish_publicly: Boolean(h.is_active && stu.honor_roll_consent),
+      };
+    })
+    .filter((x): x is NonNullable<typeof x> => Boolean(x))
+    .sort((a, b) => {
+      if (a.category !== b.category) return a.category === 'top_achiever' ? -1 : 1;
+      return a.rank_order - b.rank_order;
+    });
+
+  res.json({ items, studentOptions });
+}));
+
+const honorRollBodySchema = z.object({
+  student_id: z.coerce.number().int().positive(),
+  category: z.enum(['top_achiever', 'monthly_star']),
+  rank_order: z.coerce.number().int().min(1).max(99).default(1),
+  stage_label: z.string().trim().max(120).optional().default(''),
+  subject_label: z.string().trim().max(120).optional().default(''),
+  badge_label: z.string().trim().max(60).optional().default('امتياز'),
+  score_label: z.string().trim().max(40).optional().default(''),
+  month_label: z.string().trim().max(80).optional().default(''),
+  is_active: z.boolean().optional().default(true),
+  show_photo: z.boolean().optional().default(true),
+});
+
+app.post('/api/admin/honor-roll', authenticate, requireRole('admin'), asyncHandler<AuthRequest>(async (req, res) => {
+  const parsed = honorRollBodySchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'بيانات التكريم غير مكتملة أو غير صالحة.' });
+    return;
+  }
+
+  const sb = requireSupabaseAdmin();
+  const [{ data: stu }, rawPrivacy] = await Promise.all([
+    sb
+      .from('students')
+      .select('id, full_name_ar, levels(name_ar)')
+      .eq('id', parsed.data.student_id)
+      .is('deleted_at', null)
+      .maybeSingle(),
+    getStudentPrivacy(sb, parsed.data.student_id),
+  ]);
+  if (!stu) {
+    res.status(404).json({ error: 'Student not found' });
+    return;
+  }
+
+  const priv = normalizeStudentPrivacy(rawPrivacy);
+  if (!priv.honor_roll_consent) {
+    res.status(403).json({
+      error: 'لا يمكن إضافة أو نشر هذا الطالب في لوحة الشرف لأن ولي الأمر أو الطالب لم يفعّل موافقة الظهور في لوحة الشرف من لوحة التحكم الخاصة به بعد.',
+      code: 'HONOR_CONSENT_REQUIRED',
+    });
+    return;
+  }
+
+  const lvlName = (stu.levels as { name_ar?: string } | null)?.name_ar || '';
+  const nowIso = new Date().toISOString();
+  const id = `hr_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
+  const record: HonorRollRecord = {
+    id,
+    student_id: Number(stu.id),
+    category: parsed.data.category,
+    rank_order: parsed.data.rank_order,
+    stage_label: parsed.data.stage_label || lvlName,
+    subject_label: parsed.data.subject_label,
+    badge_label: parsed.data.badge_label || 'امتياز',
+    score_label: parsed.data.score_label,
+    month_label: parsed.data.month_label,
+    is_active: parsed.data.is_active,
+    show_photo: Boolean(parsed.data.show_photo && priv.honor_roll_show_photo),
+    created_by: req.user!.id,
+    created_at: nowIso,
+    updated_at: nowIso,
+  };
+  await saveHonorRollEntry(sb, record);
+  invalidateOverviewCache();
+  await writeAuditLog(req.user!.id, req.user!.full_name, 'CREATE_HONOR_ROLL', 'student', record.student_id, {
+    honor_id: id,
+    category: record.category,
+  });
+  res.status(201).json({ ok: true, item: record });
+}));
+
+app.patch('/api/admin/honor-roll/:id', authenticate, requireRole('admin'), asyncHandler<AuthRequest>(async (req, res) => {
+  const id = String(req.params.id || '').trim();
+  if (!id) {
+    res.status(400).json({ error: 'Honor ID is required' });
+    return;
+  }
+  const parsed = honorRollBodySchema.partial().safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid honor roll update payload' });
+    return;
+  }
+  const sb = requireSupabaseAdmin();
+  const existing = await getHonorRollEntry(sb, id);
+  if (!existing) {
+    res.status(404).json({ error: 'Honor roll entry not found' });
+    return;
+  }
+  const targetStudentId = parsed.data.student_id ?? existing.student_id;
+  const priv = normalizeStudentPrivacy(await getStudentPrivacy(sb, targetStudentId));
+  const nextActive = parsed.data.is_active !== undefined ? parsed.data.is_active : existing.is_active;
+  if (nextActive && !priv.honor_roll_consent) {
+    res.status(403).json({
+      error: 'لا يمكن نشر هذا الطالب في لوحة الشرف لأن موافقة الظهور من لوحة تحكم الطالب أو ولي الأمر غير مفعّلة حالياً.',
+      code: 'HONOR_CONSENT_REQUIRED',
+    });
+    return;
+  }
+  const desiredShowPhoto = parsed.data.show_photo !== undefined ? parsed.data.show_photo : existing.show_photo;
+  const updated: HonorRollRecord = {
+    ...existing,
+    ...parsed.data,
+    id: existing.id,
+    show_photo: Boolean(desiredShowPhoto && priv.honor_roll_show_photo),
+    updated_at: new Date().toISOString(),
+  };
+  await saveHonorRollEntry(sb, updated);
+  invalidateOverviewCache();
+  await writeAuditLog(req.user!.id, req.user!.full_name, 'UPDATE_HONOR_ROLL', 'student', updated.student_id, {
+    honor_id: id,
+  });
+  res.json({ ok: true, item: updated });
+}));
+
+app.delete('/api/admin/honor-roll/:id', authenticate, requireRole('admin'), asyncHandler<AuthRequest>(async (req, res) => {
+  const id = String(req.params.id || '').trim();
+  const sb = requireSupabaseAdmin();
+  const existing = await getHonorRollEntry(sb, id);
+  if (!existing) {
+    res.status(404).json({ error: 'Honor roll entry not found' });
+    return;
+  }
+  await deleteHonorRollEntry(sb, id);
+  invalidateOverviewCache();
+  await writeAuditLog(req.user!.id, req.user!.full_name, 'DELETE_HONOR_ROLL', 'student', existing.student_id, {
+    honor_id: id,
+  });
+  res.json({ ok: true });
+}));
+
 app.post('/api/admin/enrollments', authenticate, requireRole('admin'), asyncHandler<AuthRequest>(async (req, res) => {
   const schema = z.object({
     student_id: z.coerce.number().int().positive(),
@@ -8681,6 +10081,7 @@ app.post('/api/admin/admissions/:id/decision', authenticate, requireRole('admin'
   let tempPassword: string | undefined;
   let resolvedEmail = (student_email || meta?.student_email || `student.${id}@noorwbayan-academy.com`).trim().toLowerCase();
   let studentCode: string | undefined;
+  let studentPin: string | undefined;
 
   if (decision === 'approved') {
     let profileId: string;
@@ -8731,6 +10132,7 @@ app.post('/api/admin/admissions/:id/decision', authenticate, requireRole('admin'
     });
 
     studentCode = await generateUniqueStudentCode();
+    studentPin = generateStudentPin();
     const student = await insertRowSafe<{ id: number }>('students', {
       profile_id: profileId,
       guardian_id: guardian.id,
@@ -8740,6 +10142,19 @@ app.post('/api/admin/admissions/:id/decision', authenticate, requireRole('admin'
       age: reqRow.student_age,
       level_id: reqRow.recommended_level_id || 1,
       status: 'active',
+    });
+
+    const { salt: pinSalt, hash: pinHash } = await hashVaultPassword(studentPin);
+    const nowIso = new Date().toISOString();
+    await saveStudentCodeAuth(sb, {
+      student_id: student.id,
+      student_code: studentCode,
+      has_custom_password: false,
+      allow_code_login: true,
+      pin_salt: pinSalt,
+      pin_hash: pinHash,
+      pin_updated_at: nowIso,
+      updated_at: nowIso,
     });
 
     if (reqRow.preferred_course_id) {
@@ -8762,8 +10177,8 @@ app.post('/api/admin/admissions/:id/decision', authenticate, requireRole('admin'
       profile_id: profileId,
       title_ar: 'أهلاً بك في أكاديمية نور وبيان',
       title_en: 'Welcome to Noor & Bayan Academy',
-      body_ar: `تم قبول طلب انضمامك وتفعيل حسابك بنجاح. كود الطالب: ${studentCode}`,
-      body_en: `Your admission request has been approved. Student Code: ${studentCode}`,
+      body_ar: `تم قبول طلب انضمامك وتفعيل حسابك بنجاح. كود الطالب: ${studentCode} · رمز التحقق (PIN): ${studentPin}`,
+      body_en: `Your admission request has been approved. Student Code: ${studentCode} · PIN: ${studentPin}`,
     });
     invalidateOverviewCache();
   } else if (meta?.pending_profile_id) {
@@ -8779,6 +10194,7 @@ app.post('/api/admin/admissions/:id/decision', authenticate, requireRole('admin'
     ok: true,
     student_email: resolvedEmail,
     ...(studentCode ? { student_code: studentCode } : {}),
+    ...(studentPin ? { student_pin: studentPin } : {}),
     ...(tempPassword ? { temporary_password: tempPassword } : {}),
   });
 }));
@@ -8840,7 +10256,7 @@ app.post('/api/admin/teacher-applications/_disabled_decision/:id', authenticate,
       qualifications_en: appRecord.qualifications_ar || '',
       specialty_ar: appRecord.specialty_ar || '',
       specialty_en: appRecord.specialty_ar || '',
-      avatar_url: '/assets/images/teacher_portrait_1.webp',
+      avatar_url: '',
       hourly_rate: hourly_rate ?? 180,
       is_public: true,
     });
@@ -9666,10 +11082,16 @@ app.delete('/api/admin/users/:id', authenticate, requireRole('admin'), asyncHand
 // ============================================================================
 app.get('/api/public/comments', asyncHandler(async (req, res) => {
   const viewer = await tryAuthenticateOptional(req);
+  const rawLimit = Number(req.query.limit || 50);
+  const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(Math.floor(rawLimit), 1), 100) : 50;
   const sb = requireSupabaseAdmin();
   const all = await listAllComments(sb);
-  const visible = all.filter((c) => c.is_visible);
-  res.setHeader('Cache-Control', 'no-cache');
+  const visible = all.filter((c) => c.is_visible).slice(0, limit);
+  if (viewer) {
+    res.setHeader('Cache-Control', 'private, no-store');
+  } else {
+    res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=120');
+  }
   res.json({ comments: visible.map((c) => sanitizeCommentForPublic(c, viewer?.id || null)) });
 }));
 

@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Award, Search, CheckCircle2, XCircle, Gamepad2, BookOpen, Clock, ExternalLink, Copy, Check } from 'lucide-react';
+import { Award, Search, CheckCircle2, XCircle, Gamepad2, BookOpen, Clock, ExternalLink, Copy, Check, MessageCircle } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import { apiFetch } from '../../lib/api';
 import { queryKeys } from '../../lib/queryClient';
@@ -8,6 +8,7 @@ import { getCertificateVerifyUrl, normalizeAcademyText } from '../../lib/siteCon
 import { dict, tField } from '../../i18n/translations';
 import type { Course, LegalDocument, PublicOverview, Teacher } from '../../types';
 import { Card, PrimaryButton, SecondaryButton, ResilientImage, LoadingState, PaginationBar } from '../../components/ui/CommonUI';
+import { TeacherAvatar, TrialBookingModal } from '../../components/public/TeacherVisuals';
 import { getCourseImageUrl } from '../../lib/courseImages';
 import {
   ACADEMY_CONTACTS,
@@ -250,6 +251,7 @@ export function TeachersPage({
 }) {
   const { lang } = useApp();
   const [page, setPage] = useState(1);
+  const [trialTeacher, setTrialTeacher] = useState<Teacher | null>(null);
   const pageSize = 20;
   const pagedTeachers = teachers.slice((page - 1) * pageSize, page * pageSize);
   return (
@@ -270,30 +272,46 @@ export function TeachersPage({
         <>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
             {pagedTeachers.map((t) => (
-            <Card key={t.id} className="overflow-hidden flex flex-col">
-              <div className="aspect-[4/3] bg-[#F2EFE6] dark:bg-[#13284A]">
-                <ResilientImage
-                  src={t.avatar_url}
-                  alt={tField(t as unknown as Record<string, unknown>, 'name', lang)}
-                  className="w-full h-full object-cover object-top"
+            <Card key={t.id} className="overflow-hidden flex flex-col bg-white dark:bg-[#0F213E]">
+              <div className="pt-7 pb-5 px-6 bg-[#FAF8F3] dark:bg-[#13284A] border-b border-[#EFEAD8] dark:border-[#1D355B] text-center space-y-3">
+                <TeacherAvatar
+                  avatarUrl={t.avatar_url}
+                  name={tField(t as unknown as Record<string, unknown>, 'name', lang)}
+                  size="md"
                 />
-              </div>
-              <div className="p-6 space-y-3 flex-1 flex flex-col justify-between">
-                <div className="space-y-2">
-                  <div className="text-xs font-semibold text-[#0F766E] dark:text-[#2DD4BF]">
+                <div className="space-y-1">
+                  <h2 className="text-xl font-extrabold">{tField(t as unknown as Record<string, unknown>, 'name', lang)}</h2>
+                  <div className="text-xs font-bold text-[#0F766E] dark:text-[#2DD4BF]">
                     {tField(t as unknown as Record<string, unknown>, 'specialty', lang)}
                   </div>
-                  <h2 className="text-xl font-bold">{tField(t as unknown as Record<string, unknown>, 'name', lang)}</h2>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    {tField(t as unknown as Record<string, unknown>, 'qualifications', lang)}
-                  </p>
-                  <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                    {tField(t as unknown as Record<string, unknown>, 'bio', lang)}
-                  </p>
                 </div>
-                <SecondaryButton className="w-full text-xs mt-2" onClick={() => onSelectTeacher(t.id)}>
-                  {lang === 'ar' ? 'الملف الشخصي والدورات' : 'Profile & Courses'}
-                </SecondaryButton>
+              </div>
+              <div className="p-6 space-y-4 flex-1 flex flex-col justify-between">
+                <div className="space-y-2 text-center">
+                  {tField(t as unknown as Record<string, unknown>, 'qualifications', lang) && (
+                    <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                      {tField(t as unknown as Record<string, unknown>, 'qualifications', lang)}
+                    </p>
+                  )}
+                  {tField(t as unknown as Record<string, unknown>, 'bio', lang) && (
+                    <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                      {tField(t as unknown as Record<string, unknown>, 'bio', lang)}
+                    </p>
+                  )}
+                </div>
+                <div className="space-y-2 pt-2">
+                  <PrimaryButton
+                    type="button"
+                    className="w-full text-xs whitespace-nowrap"
+                    onClick={() => setTrialTeacher(t)}
+                  >
+                    <MessageCircle className="w-3.5 h-3.5" />
+                    <span>{lang === 'ar' ? 'اطلب حصة تجريبية مجانية' : 'Request Free Trial Lesson'}</span>
+                  </PrimaryButton>
+                  <SecondaryButton className="w-full text-xs whitespace-nowrap" onClick={() => onSelectTeacher(t.id)}>
+                    {lang === 'ar' ? 'الملف الشخصي والدورات' : 'Profile & Courses'}
+                  </SecondaryButton>
+                </div>
               </div>
             </Card>
             ))}
@@ -301,6 +319,7 @@ export function TeachersPage({
           <PaginationBar page={page} totalItems={teachers.length} pageSize={pageSize} onPageChange={setPage} />
         </>
       )}
+      <TrialBookingModal teacher={trialTeacher} onClose={() => setTrialTeacher(null)} />
     </div>
   );
 }
@@ -315,6 +334,7 @@ export function TeacherDetailPage({
   onBack: () => void;
 }) {
   const { lang } = useApp();
+  const [trialModalOpen, setTrialModalOpen] = useState(false);
   const { data, isLoading, isError } = useQuery({
     queryKey: queryKeys.teacherDetail(teacherId),
     queryFn: () => apiFetch<{ teacher: Teacher; courses: Course[] }>(`/api/public/teachers/${teacherId}`),
@@ -350,11 +370,11 @@ export function TeacherDetailPage({
         {lang === 'ar' ? '← العودة للمعلمين' : '← Back to Teachers'}
       </button>
       <Card className="p-6 sm:p-8 grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
-        <div className="md:col-span-4 aspect-square rounded-2xl overflow-hidden bg-[#F2EFE6]">
-          <ResilientImage
-            src={teacher.avatar_url}
-            alt={tField(teacher as unknown as Record<string, unknown>, 'name', lang)}
-            className="w-full h-full object-cover object-top"
+        <div className="md:col-span-4 flex flex-col items-center justify-center p-6 rounded-2xl bg-[#FAF8F3] dark:bg-[#13284A] border border-[#EFEAD8] dark:border-[#1D355B]">
+          <TeacherAvatar
+            avatarUrl={teacher.avatar_url}
+            name={tField(teacher as unknown as Record<string, unknown>, 'name', lang)}
+            size="lg"
           />
         </div>
         <div className="md:col-span-8 space-y-3">
@@ -370,6 +390,12 @@ export function TeacherDetailPage({
           <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
             {tField(teacher as unknown as Record<string, unknown>, 'bio', lang)}
           </p>
+          <div className="pt-2">
+            <PrimaryButton type="button" onClick={() => setTrialModalOpen(true)} className="text-xs whitespace-nowrap">
+              <MessageCircle className="w-4 h-4" />
+              <span>{lang === 'ar' ? 'اطلب حصة تجريبية مجانية' : 'Request Free Trial Lesson'}</span>
+            </PrimaryButton>
+          </div>
         </div>
       </Card>
 
@@ -389,6 +415,8 @@ export function TeacherDetailPage({
           ))}
         </div>
       </div>
+
+      <TrialBookingModal teacher={trialModalOpen ? teacher : null} onClose={() => setTrialModalOpen(false)} />
     </div>
   );
 }

@@ -43,15 +43,15 @@ import {
   Lightbulb,
   Star,
   ThumbsUp,
+  Trophy,
+  Camera,
+  User,
+  ShieldCheck,
 } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import { ApiError, apiFetch } from '../../lib/api';
 import { queryKeys } from '../../lib/queryClient';
-import {
-  buildGoogleOAuthPopupRequest,
-  isBrowserSupabaseConfigured,
-  waitForGoogleOAuthToken,
-} from '../../lib/supabase';
+import { isBrowserSupabaseConfigured } from '../../lib/supabase';
 import { PRESET_COURSE_COVERS, getCourseImageUrl } from '../../lib/courseImages';
 import { compressImageFileToWebPDataUrl } from '../../lib/imageCompression';
 import { tField } from '../../i18n/translations';
@@ -166,6 +166,50 @@ interface AdminStudentItem {
   guardian_email?: string;
   guardian_linked?: boolean;
   student_email?: string;
+  has_photo?: boolean;
+  photo_url?: string | null;
+  has_pin?: boolean;
+  honor_roll_consent?: boolean;
+  honor_roll_show_photo?: boolean;
+  honor_roll_display_mode?: 'first_name' | 'full_name';
+}
+
+interface AdminHonorRollItem {
+  id: string;
+  student_id: number;
+  category: 'top_achiever' | 'monthly_star';
+  rank_order: number;
+  stage_label: string;
+  subject_label: string;
+  badge_label: string;
+  score_label: string;
+  month_label: string;
+  is_active: boolean;
+  show_photo: boolean;
+  student_name_ar: string;
+  student_name_en: string;
+  student_code: string;
+  age: number | null;
+  has_photo: boolean;
+  photo_url: string | null;
+  honor_roll_consent?: boolean;
+  honor_roll_show_photo?: boolean;
+  honor_roll_display_mode?: 'first_name' | 'full_name';
+  can_publish_publicly?: boolean;
+}
+
+interface HonorStudentOption {
+  id: number;
+  student_code: string;
+  full_name_ar: string;
+  full_name_en: string;
+  age: number | null;
+  level_name_ar: string;
+  has_photo: boolean;
+  photo_url: string | null;
+  honor_roll_consent?: boolean;
+  honor_roll_show_photo?: boolean;
+  honor_roll_display_mode?: 'first_name' | 'full_name';
 }
 
 interface AdminCourseItem {
@@ -397,6 +441,7 @@ interface AdminCourseWorkspaceData {
 
 const AUDIT_ACTION_OPTIONS = [
   'ADD_LESSON_LINK',
+  'ADMIN_RESET_STUDENT_PIN',
   'ADMIN_RESET_USER_PASSWORD',
   'ADMISSION_APPROVED',
   'ADMISSION_REJECTED',
@@ -429,6 +474,7 @@ const AUDIT_ACTION_OPTIONS = [
   'HARD_DELETE_TEACHER',
   'HARD_DELETE_USER',
   'ISSUE_CERTIFICATE',
+  'ISSUE_MISSING_STUDENT_PINS',
   'LOGIN_GOOGLE_OAUTH',
   'MARK_PAYROLL_PAID',
   'MODERATE_COMMENT',
@@ -439,6 +485,7 @@ const AUDIT_ACTION_OPTIONS = [
   'RESET_EXAM_SUBMISSION',
   'REVIEW_SUGGESTION',
   'REVOKE_CERTIFICATE',
+  'SET_STUDENT_PIN',
   'SUBMIT_EXAM_FILE',
   'SUBMIT_EXAM_QUIZ',
   'SYNC_SUPABASE_AUTH',
@@ -447,6 +494,7 @@ const AUDIT_ACTION_OPTIONS = [
   'UPDATE_COURSE',
   'UPDATE_COURSE_COVER',
   'UPDATE_EXAM',
+  'UPDATE_HONOR_PRIVACY',
   'UPDATE_LEGAL_DOC',
   'UPDATE_LESSON',
   'UPDATE_PLACEMENT_TEST',
@@ -466,7 +514,7 @@ export function AdminDashboard({
   activeTab: string;
   onLaunchGame: (slug: string) => void;
 }) {
-  const { lang, toast, user, logout } = useApp();
+  const { lang, toast, user } = useApp();
   const qc = useQueryClient();
   const [deleteTarget, setDeleteTarget] = useState<{
     type:
@@ -666,19 +714,56 @@ export function AdminDashboard({
   const [newAdmin, setNewAdmin] = useState({ full_name: '', email: '', password: '' });
   const [showNewAdminPass, setShowNewAdminPass] = useState(false);
   const [creatingAdmin, setCreatingAdmin] = useState(false);
+  const [uploadingStudentPhotoId, setUploadingStudentPhotoId] = useState<number | null>(null);
+  const [deletingStudentPhotoId, setDeletingStudentPhotoId] = useState<number | null>(null);
+  const [editingStudentPhotoUrl, setEditingStudentPhotoUrl] = useState<string | null>(null);
+  const [issuingMissingPins, setIssuingMissingPins] = useState(false);
+  const [resettingPinStudentId, setResettingPinStudentId] = useState<number | null>(null);
+  const [issuedPinNotice, setIssuedPinNotice] = useState<Array<{
+    student_code: string;
+    full_name_ar: string;
+    pin: string;
+  }> | null>(null);
+
+  const [honorForm, setHonorForm] = useState<{
+    student_id: string;
+    category: 'top_achiever' | 'monthly_star';
+    rank_order: string;
+    stage_label: string;
+    subject_label: string;
+    badge_label: string;
+    score_label: string;
+    month_label: string;
+    is_active: boolean;
+    show_photo: boolean;
+  }>({
+    student_id: '',
+    category: 'top_achiever',
+    rank_order: '1',
+    stage_label: '',
+    subject_label: '',
+    badge_label: 'امتياز',
+    score_label: '99%',
+    month_label: '',
+    is_active: true,
+    show_photo: true,
+  });
+  const [editingHonorId, setEditingHonorId] = useState<string | null>(null);
+  const [savingHonor, setSavingHonor] = useState(false);
+  const [deletingHonorId, setDeletingHonorId] = useState<string | null>(null);
+
   const [reauthPrompt, setReauthPrompt] = useState<{
-    mode: 'password' | 'google';
+    mode: 'password';
     titleAr: string;
     titleEn: string;
     descriptionAr: string;
     descriptionEn: string;
-    execute: (reauth: { confirmPassword?: string; confirmGoogleToken?: string }) => Promise<void>;
+    execute: (reauth: { confirmPassword?: string }) => Promise<void>;
   } | null>(null);
   const [reauthPassword, setReauthPassword] = useState('');
   const [showReauthPassword, setShowReauthPassword] = useState(false);
   const [reauthSubmitting, setReauthSubmitting] = useState(false);
   const [reauthError, setReauthError] = useState<string | null>(null);
-  const [reauthBlockedUrl, setReauthBlockedUrl] = useState<string | null>(null);
 
   const [examSectionTab, setExamSectionTab] = useState<'center' | 'placement'>('center');
   const [adminReplyText, setAdminReplyText] = useState<Record<string, string>>({});
@@ -947,12 +1032,22 @@ export function AdminDashboard({
     enabled: activeTab === 'community',
   });
 
+  const honorRollQuery = useQuery({
+    queryKey: queryKeys.adminHonorRoll,
+    queryFn: () => apiFetch<{ items: AdminHonorRollItem[]; studentOptions: HonorStudentOption[] }>('/api/admin/honor-roll'),
+    enabled: activeTab === 'honors',
+  });
+
   const loadData = useCallback(() => {
     void qc.invalidateQueries({ queryKey: queryKeys.adminSummary(user?.id) });
     switch (activeTab) {
       case 'students':
         void qc.invalidateQueries({ queryKey: queryKeys.adminList('students') });
         void qc.invalidateQueries({ queryKey: queryKeys.adminList('enrollments') });
+        void qc.invalidateQueries({ queryKey: queryKeys.adminHonorRoll, refetchType: 'none' });
+        break;
+      case 'honors':
+        void qc.invalidateQueries({ queryKey: queryKeys.adminHonorRoll });
         break;
       case 'teachers':
         void qc.invalidateQueries({ queryKey: queryKeys.adminList('teachers') });
@@ -1317,7 +1412,7 @@ export function AdminDashboard({
 
   const runWithAdminReauth = async (
     meta: { titleAr: string; titleEn: string; descriptionAr: string; descriptionEn: string },
-    execute: (reauth: { confirmPassword?: string; confirmGoogleToken?: string }) => Promise<void>
+    execute: (reauth: { confirmPassword?: string }) => Promise<void>
   ) => {
     try {
       await execute({});
@@ -1329,9 +1424,8 @@ export function AdminDashboard({
         setReauthPassword('');
         setShowReauthPassword(false);
         setReauthError(null);
-        setReauthBlockedUrl(null);
         setReauthPrompt({
-          mode: err.code === 'REAUTH_GOOGLE_REQUIRED' ? 'google' : 'password',
+          mode: 'password',
           ...meta,
           execute,
         });
@@ -1339,71 +1433,6 @@ export function AdminDashboard({
       }
       throw err;
     }
-  };
-
-  const handleGoogleReauthSubmit = async () => {
-    if (!reauthPrompt) return;
-    setReauthError(null);
-    setReauthBlockedUrl(null);
-    setReauthSubmitting(true);
-    const popup = window.open('about:blank', 'nb_google_oauth', 'width=520,height=680');
-    try {
-      const { state, url } = await buildGoogleOAuthPopupRequest();
-      if (popup && !popup.closed) {
-        popup.location.href = url;
-      } else {
-        setReauthBlockedUrl(url);
-      }
-      const accessToken = await waitForGoogleOAuthToken(state, popup);
-      setReauthBlockedUrl(null);
-      await reauthPrompt.execute({ confirmGoogleToken: accessToken });
-      setReauthPrompt(null);
-      setReauthPassword('');
-    } catch (err: unknown) {
-      if (popup && !popup.closed) {
-        try {
-          popup.close();
-        } catch {
-          // ignore
-        }
-      }
-      if (err instanceof ApiError) {
-        if (err.code === 'REAUTH_RATE_LIMITED') {
-          setReauthError(
-            lang === 'ar'
-              ? 'تم تجاوز الحد المسموح لمحاولات التحقق الفاشلة. يرجى الانتظار 15 دقيقة قبل إعادة المحاولة.'
-              : 'Too many failed verification attempts. Please wait 15 minutes before retrying.'
-          );
-        } else if (err.code === 'REAUTH_GOOGLE_MISMATCH') {
-          setReauthError(
-            lang === 'ar'
-              ? `يجب تأكيد العملية باستخدام نفس حساب Google الإداري المسجل حالياً (${user?.email || ''}).`
-              : `Verification must be completed with the currently signed-in Google account (${user?.email || ''}).`
-          );
-        } else if (err.code === 'REAUTH_GOOGLE_STALE') {
-          setReauthError(
-            lang === 'ar'
-              ? 'انتهت مدة صلاحية التحقق (أكثر من 3 دقائق من تسجيل الدخول). يرجى إعادة التحقق بحساب Google الآن.'
-              : 'Verification expired (older than 3 minutes since sign-in). Please sign in with Google again.'
-          );
-        } else {
-          setReauthError(err.message || 'Verification failed');
-        }
-      } else {
-        setReauthError(err instanceof Error ? err.message : 'Verification failed');
-      }
-    } finally {
-      setReauthSubmitting(false);
-    }
-  };
-
-  const handleFullReloginFallback = () => {
-    setReauthPrompt(null);
-    setReauthBlockedUrl(null);
-    setReauthError(null);
-    logout();
-    window.history.pushState({}, '', '/login');
-    window.dispatchEvent(new PopStateEvent('popstate'));
   };
 
   const adminReauthModalNode = reauthPrompt ? (
@@ -1425,10 +1454,6 @@ export function AdminDashboard({
         <form
           onSubmit={async (e) => {
             e.preventDefault();
-            if (reauthPrompt.mode === 'google') {
-              await handleGoogleReauthSubmit();
-              return;
-            }
             setReauthError(null);
             setReauthSubmitting(true);
             try {
@@ -1457,85 +1482,35 @@ export function AdminDashboard({
           }}
           className="space-y-4"
         >
-          {reauthPrompt.mode === 'password' ? (
-            <div className="space-y-1.5">
-              <label className="text-xs font-bold">
-                {lang === 'ar' ? 'أدخل كلمة مرور حسابك الإداري للتأكيد' : 'Enter your administrator password'}
-              </label>
-              <div className="relative">
-                <input
-                  type={showReauthPassword ? 'text' : 'password'}
-                  dir="ltr"
-                  autoComplete="current-password"
-                  required
-                  autoFocus
-                  value={reauthPassword}
-                  onChange={(e) => setReauthPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="w-full rounded-xl border border-[#D6CDB4] dark:border-[#294A7D] bg-[#FAF8F3] dark:bg-[#091529] pl-3.5 pr-10 py-2.5 text-sm"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowReauthPassword((v) => !v)}
-                  aria-label={showReauthPassword ? 'Hide password' : 'Show password'}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-[#0F213E] dark:hover:text-[#F8F5EC] cursor-pointer"
-                >
-                  {showReauthPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
-              </div>
+          <div className="space-y-1.5">
+            <label className="text-xs font-bold">
+              {lang === 'ar' ? 'أدخل كلمة مرور حسابك الإداري للتأكيد' : 'Enter your administrator password'}
+            </label>
+            <div className="relative">
+              <input
+                type={showReauthPassword ? 'text' : 'password'}
+                dir="ltr"
+                autoComplete="current-password"
+                required
+                autoFocus
+                value={reauthPassword}
+                onChange={(e) => setReauthPassword(e.target.value)}
+                placeholder="••••••••"
+                className="w-full rounded-xl border border-[#D6CDB4] dark:border-[#294A7D] bg-[#FAF8F3] dark:bg-[#091529] pl-3.5 pr-10 py-2.5 text-sm"
+              />
+              <button
+                type="button"
+                onClick={() => setShowReauthPassword((v) => !v)}
+                aria-label={showReauthPassword ? 'Hide password' : 'Show password'}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-[#0F213E] dark:hover:text-[#F8F5EC] cursor-pointer"
+              >
+                {showReauthPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
             </div>
-          ) : (
-            <div className="space-y-3">
-              <div className="p-3 rounded-xl border border-[#0F766E]/30 bg-[#0F766E]/8 text-xs text-[#0F213E] dark:text-[#F8F5EC] leading-relaxed">
-                {lang === 'ar'
-                  ? `لإتمام هذا الإجراء الحساس يجب إعادة التحقق الفوري بنفس حساب Google الإداري (${user?.email || ''}) خلال آخر 3 دقائق.`
-                  : `To execute this sensitive action, freshly re-verify the exact same Google administrator account (${user?.email || ''}) within the last 3 minutes.`}
-              </div>
-              {reauthBlockedUrl && (
-                <div className="p-3 rounded-xl border border-[#C98A1E]/40 bg-[#C98A1E]/10 space-y-2 text-xs">
-                  <p className="font-bold text-[#0F213E] dark:text-[#F8F5EC]">
-                    {lang === 'ar'
-                      ? 'تم حظر النافذة المنبثقة من المتصفح. اختر أحد المسارين الآمنين:'
-                      : 'The browser blocked the verification popup. Choose a secure alternative:'}
-                  </p>
-                  <div className="flex flex-wrap gap-2">
-                    <a
-                      href={reauthBlockedUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F766E] text-white px-3 py-1.5 font-bold hover:bg-[#0B5A54]"
-                    >
-                      <ExternalLink className="w-3.5 h-3.5" />
-                      <span>{lang === 'ar' ? 'فتح التحقق في تبويب جديد' : 'Open Google Verify Tab'}</span>
-                    </a>
-                    <button
-                      type="button"
-                      onClick={handleFullReloginFallback}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#D6CDB4] dark:border-[#294A7D] px-3 py-1.5 font-bold hover:bg-slate-100 dark:hover:bg-[#13284A] cursor-pointer"
-                    >
-                      <span>{lang === 'ar' ? 'إعادة تسجيل الدخول الكاملة' : 'Full Sign-Out & Re-Login'}</span>
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
+          </div>
 
           {reauthError && (
-            <div className="space-y-2">
-              <p className="text-xs font-semibold text-red-600 dark:text-red-400">{reauthError}</p>
-              {reauthPrompt.mode === 'google' && (
-                <button
-                  type="button"
-                  onClick={handleFullReloginFallback}
-                  className="text-xs font-bold text-[#0F766E] dark:text-[#2DD4BF] hover:underline cursor-pointer"
-                >
-                  {lang === 'ar'
-                    ? 'أو الانتقال لإعادة تسجيل الدخول الكاملة من البداية'
-                    : 'Or perform a full sign-out and fresh re-login'}
-                </button>
-              )}
-            </div>
+            <p className="text-xs font-semibold text-red-600 dark:text-red-400">{reauthError}</p>
           )}
 
           <div className="flex items-center justify-end gap-2">
@@ -1546,7 +1521,6 @@ export function AdminDashboard({
                 setReauthPrompt(null);
                 setReauthPassword('');
                 setReauthError(null);
-                setReauthBlockedUrl(null);
               }}
               className="text-xs"
             >
@@ -1555,8 +1529,6 @@ export function AdminDashboard({
             <PrimaryButton type="submit" disabled={reauthSubmitting} className="text-xs">
               {reauthSubmitting
                 ? lang === 'ar' ? 'جاري التحقق...' : 'Verifying...'
-                : reauthPrompt.mode === 'google'
-                ? lang === 'ar' ? 'التحقق عبر حساب Google' : 'Verify with Google'
                 : lang === 'ar' ? 'تأكيد التنفيذ' : 'Confirm Action'}
             </PrimaryButton>
           </div>
@@ -1659,17 +1631,27 @@ export function AdminDashboard({
     const createStudent = async (e: React.FormEvent) => {
       e.preventDefault();
       try {
-        const res = await apiFetch<{ student_code: string; temporary_password: string }>('/api/admin/students', {
+        const createdName = newStudent.full_name_ar;
+        const res = await apiFetch<{ student_code: string; student_pin?: string; temporary_password: string }>('/api/admin/students', {
           method: 'POST',
           body: JSON.stringify({
             ...newStudent,
             course_id: effectiveNewStudentCourseId || undefined,
           }),
         });
+        if (res.student_pin) {
+          setIssuedPinNotice([
+            {
+              student_code: res.student_code,
+              full_name_ar: createdName,
+              pin: res.student_pin,
+            },
+          ]);
+        }
         toast(
           lang === 'ar'
-            ? `تم إنشاء الطالب (${res.student_code}) — كلمة المرور المؤقتة: ${res.temporary_password}`
-            : `Student created (${res.student_code}) — Temp password: ${res.temporary_password}`,
+            ? `تم إنشاء الطالب (${res.student_code})${res.student_pin ? ` — رمز التحقق (PIN): ${res.student_pin}` : ''} — كلمة المرور المؤقتة: ${res.temporary_password}`
+            : `Student created (${res.student_code})${res.student_pin ? ` — PIN: ${res.student_pin}` : ''} — Temp password: ${res.temporary_password}`,
           'success'
         );
         setNewStudent({
@@ -1688,8 +1670,69 @@ export function AdminDashboard({
       }
     };
 
+    const handleResetStudentPin = async (s: AdminStudentItem) => {
+      setResettingPinStudentId(s.id);
+      try {
+        const res = await apiFetch<{ ok: boolean; student_code: string; full_name_ar: string; pin: string }>(
+          `/api/admin/students/${s.id}/pin`,
+          { method: 'POST', body: JSON.stringify({}) }
+        );
+        setIssuedPinNotice([
+          {
+            student_code: res.student_code,
+            full_name_ar: res.full_name_ar || s.full_name_ar,
+            pin: res.pin,
+          },
+        ]);
+        toast(
+          lang === 'ar'
+            ? `تم إصدار رمز التحقق (PIN) للطالب ${s.full_name_ar}: ${res.pin}`
+            : `Issued PIN for ${res.student_code}: ${res.pin}`,
+          'success'
+        );
+        loadData();
+      } catch (err) {
+        toast(err instanceof Error ? err.message : 'Unable to issue PIN', 'error');
+      } finally {
+        setResettingPinStudentId(null);
+      }
+    };
+
+    const handleIssueMissingPins = async () => {
+      setIssuingMissingPins(true);
+      try {
+        const res = await apiFetch<{
+          ok: boolean;
+          count: number;
+          issued: Array<{ id: number; student_code: string; full_name_ar: string; pin: string }>;
+        }>('/api/admin/students/issue-missing-pins', { method: 'POST', body: JSON.stringify({}) });
+        if (res.count === 0) {
+          toast(
+            lang === 'ar'
+              ? 'جميع الطلاب لديهم رمز تحقق (PIN) مفعّل بالفعل.'
+              : 'All existing students already have a PIN configured.',
+            'info'
+          );
+        } else {
+          setIssuedPinNotice(res.issued.map((x) => ({ student_code: x.student_code, full_name_ar: x.full_name_ar, pin: x.pin })));
+          toast(
+            lang === 'ar'
+              ? `تم إصدار رموز تحقق (PIN) لـ ${res.count} طالب بنجاح`
+              : `Issued PINs for ${res.count} students`,
+            'success'
+          );
+          loadData();
+        }
+      } catch (err) {
+        toast(err instanceof Error ? err.message : 'Unable to issue missing PINs', 'error');
+      } finally {
+        setIssuingMissingPins(false);
+      }
+    };
+
     const startEditStudent = (s: AdminStudentItem) => {
       setEditingStudentId(s.id);
+      setEditingStudentPhotoUrl(s.photo_url || null);
       setStudentEdit({
         full_name_ar: s.full_name_ar || '',
         full_name_en: s.full_name_en || '',
@@ -1701,6 +1744,50 @@ export function AdminDashboard({
         guardian_email: s.guardian_email || '',
         unlink_guardian_account: false,
       });
+    };
+
+    const uploadAdminStudentPhoto = async (studentId: number, file: File) => {
+      if (file.size > 8 * 1024 * 1024) {
+        toast(lang === 'ar' ? 'حجم الصورة يتجاوز 8 ميجابايت' : 'Image must be under 8 MB', 'error');
+        return;
+      }
+      setUploadingStudentPhotoId(studentId);
+      try {
+        const base64Data = await compressImageFileToWebPDataUrl(file, {
+          maxWidth: 512,
+          maxHeight: 512,
+          quality: 0.85,
+        });
+        const res = await apiFetch<{ ok: boolean; photo_url?: string }>(`/api/students/${studentId}/photo`, {
+          method: 'POST',
+          body: JSON.stringify({ base64Data }),
+        });
+        if (editingStudentId === studentId && res.photo_url) {
+          setEditingStudentPhotoUrl(`${res.photo_url}${res.photo_url.includes('?') ? '&' : '?'}t=${Date.now()}`);
+        }
+        toast(lang === 'ar' ? 'تم رفع صورة الطالب وحفظها بنجاح' : 'Student photo uploaded', 'success');
+        loadData();
+      } catch (err) {
+        toast(err instanceof Error ? err.message : 'Unable to upload photo', 'error');
+      } finally {
+        setUploadingStudentPhotoId(null);
+      }
+    };
+
+    const deleteAdminStudentPhoto = async (studentId: number) => {
+      setDeletingStudentPhotoId(studentId);
+      try {
+        await apiFetch(`/api/students/${studentId}/photo`, { method: 'DELETE' });
+        if (editingStudentId === studentId) {
+          setEditingStudentPhotoUrl(null);
+        }
+        toast(lang === 'ar' ? 'تم حذف صورة الطالب' : 'Student photo removed', 'info');
+        loadData();
+      } catch (err) {
+        toast(err instanceof Error ? err.message : 'Unable to delete photo', 'error');
+      } finally {
+        setDeletingStudentPhotoId(null);
+      }
     };
 
     const saveStudentEdit = async (e: React.FormEvent) => {
@@ -1789,6 +1876,69 @@ export function AdminDashboard({
                 {lang === 'ar' ? 'إغلاق' : 'Close'}
               </button>
             </div>
+            <div className="p-4 rounded-xl bg-[#FAF8F3] dark:bg-[#091529] border border-[#E5DEC9] dark:border-[#233C63] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <div className="w-14 h-14 rounded-full overflow-hidden border-2 border-[#C98A1E] bg-[#F2EFE6] dark:bg-[#13284A] flex items-center justify-center shrink-0">
+                  {editingStudentPhotoUrl ? (
+                    <img
+                      src={editingStudentPhotoUrl}
+                      alt={studentEdit.full_name_ar}
+                      className="w-full h-full object-cover"
+                      referrerPolicy="no-referrer"
+                    />
+                  ) : (
+                    <User className="w-6 h-6 text-[#0F766E] dark:text-[#2DD4BF]" />
+                  )}
+                </div>
+                <div className="space-y-0.5">
+                  <div className="text-xs font-extrabold">{lang === 'ar' ? 'صورة الطالب الشخصية' : 'Student Photo'}</div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {lang === 'ar' ? 'تظهر في بوابة الأسرة ولوحة الشرف عند اختياره.' : 'Shown in family portal & honor roll.'}
+                  </div>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <label className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F766E] hover:bg-[#0D625B] text-white px-3.5 py-2 text-xs font-bold cursor-pointer whitespace-nowrap">
+                  <Camera className="w-3.5 h-3.5" />
+                  <span>
+                    {uploadingStudentPhotoId === editingStudentId
+                      ? lang === 'ar'
+                        ? 'جاري الرفع...'
+                        : 'Uploading...'
+                      : editingStudentPhotoUrl
+                      ? lang === 'ar'
+                        ? 'تحديث الصورة'
+                        : 'Replace Photo'
+                      : lang === 'ar'
+                      ? 'رفع صورة'
+                      : 'Upload Photo'}
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    disabled={uploadingStudentPhotoId === editingStudentId}
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      e.target.value = '';
+                      if (f && editingStudentId) void uploadAdminStudentPhoto(editingStudentId, f);
+                    }}
+                  />
+                </label>
+                {editingStudentPhotoUrl && (
+                  <SecondaryButton
+                    type="button"
+                    disabled={deletingStudentPhotoId === editingStudentId}
+                    onClick={() => editingStudentId && void deleteAdminStudentPhoto(editingStudentId)}
+                    className="text-xs text-red-600 dark:text-red-400 whitespace-nowrap"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>{lang === 'ar' ? 'حذف' : 'Remove'}</span>
+                  </SecondaryButton>
+                )}
+              </div>
+            </div>
+
             <form onSubmit={saveStudentEdit} className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <input placeholder={lang === 'ar' ? 'الاسم بالعربية' : 'Arabic Name'} value={studentEdit.full_name_ar} onChange={(e) => setStudentEdit({ ...studentEdit, full_name_ar: e.target.value })} required className="rounded-xl border border-[#D6CDB4] dark:border-[#294A7D] bg-[#FAF8F3] dark:bg-[#091529] px-3 py-2 text-sm" />
               <input placeholder={lang === 'ar' ? 'الاسم بالإنجليزية' : 'English Name'} value={studentEdit.full_name_en} onChange={(e) => setStudentEdit({ ...studentEdit, full_name_en: e.target.value })} className="rounded-xl border border-[#D6CDB4] dark:border-[#294A7D] bg-[#FAF8F3] dark:bg-[#091529] px-3 py-2 text-sm" />
@@ -1820,6 +1970,51 @@ export function AdminDashboard({
           </Card>
         )}
 
+        {issuedPinNotice && issuedPinNotice.length > 0 && (
+          <Card className="p-5 border-2 border-[#0F766E] bg-[#0F766E]/5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-sm font-extrabold text-[#0F766E] dark:text-[#2DD4BF]">
+                <KeyRound className="w-4 h-4" />
+                <span>
+                  {lang === 'ar'
+                    ? 'بيانات الدخول الصادرة حديثاً (كود الطالب + رمز PIN) — احفظها وسلمها لولي الأمر'
+                    : 'Newly Issued Student Code & 4-Digit PIN'}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIssuedPinNotice(null)}
+                className="text-xs font-bold text-slate-500 hover:underline cursor-pointer"
+              >
+                {lang === 'ar' ? 'إغلاق' : 'Dismiss'}
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {issuedPinNotice.map((item) => (
+                <div
+                  key={`${item.student_code}-${item.pin}`}
+                  className="p-3 rounded-xl bg-white dark:bg-[#0F213E] border border-[#D6CDB4] dark:border-[#294A7D] flex items-center justify-between gap-2 text-xs"
+                >
+                  <div className="space-y-0.5 min-w-0">
+                    <div className="font-bold truncate">{item.full_name_ar || item.student_code}</div>
+                    <div className="font-mono-tabular text-slate-600 dark:text-slate-300">
+                      {item.student_code} · PIN: <span className="font-extrabold text-[#0F766E] dark:text-[#2DD4BF]">{item.pin}</span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void copyCode(`${item.student_code} | PIN: ${item.pin}`)}
+                    className="p-1.5 rounded-lg border border-[#D6CDB4] dark:border-[#294A7D] hover:border-[#0F766E] cursor-pointer shrink-0"
+                    title={lang === 'ar' ? 'نسخ الكود والرمز' : 'Copy Code & PIN'}
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </Card>
+        )}
+
         <AdminListSearchHeader
           search={studentSearch}
           onSearchChange={setStudentSearch}
@@ -1828,20 +2023,51 @@ export function AdminDashboard({
           isFetching={studentsList.isFetching}
           lang={lang}
           actions={
-            <SecondaryButton
-              type="button"
-              className="text-xs"
-              onClick={() =>
-                exportCsv(
-                  'students.csv',
-                  ['Student Code', 'Arabic Name', 'English Name', 'Age', 'Level', 'Status', 'Guardian', 'Guardian Email', 'Guardian Linked'],
-                  studentItems.map((s) => [s.student_code, s.full_name_ar, s.full_name_en, s.age, s.level_name_ar, s.status, s.guardian_name, s.guardian_email, s.guardian_linked ? 'Yes' : 'No'])
-                )
-              }
-            >
-              <FileSpreadsheet className="w-4 h-4" />
-              <span>{lang === 'ar' ? 'تصدير CSV' : 'Export CSV'}</span>
-            </SecondaryButton>
+            <div className="flex flex-wrap items-center gap-2">
+              <SecondaryButton
+                type="button"
+                disabled={issuingMissingPins}
+                className="text-xs"
+                onClick={() => void handleIssueMissingPins()}
+              >
+                <KeyRound className="w-4 h-4" />
+                <span>
+                  {issuingMissingPins
+                    ? lang === 'ar'
+                      ? 'جاري الإصدار...'
+                      : 'Issuing...'
+                    : lang === 'ar'
+                    ? 'إصدار PIN للطلاب بدون رمز'
+                    : 'Issue Missing PINs'}
+                </span>
+              </SecondaryButton>
+              <SecondaryButton
+                type="button"
+                className="text-xs"
+                onClick={() =>
+                  exportCsv(
+                    'students.csv',
+                    ['Student Code', 'Arabic Name', 'English Name', 'Age', 'Level', 'Status', 'PIN Configured', 'Honor Consent', 'Guardian', 'Guardian Email', 'Guardian Linked'],
+                    studentItems.map((s) => [
+                      s.student_code,
+                      s.full_name_ar,
+                      s.full_name_en,
+                      s.age,
+                      s.level_name_ar,
+                      s.status,
+                      s.has_pin ? 'Yes' : 'No',
+                      s.honor_roll_consent ? 'Yes' : 'No',
+                      s.guardian_name,
+                      s.guardian_email,
+                      s.guardian_linked ? 'Yes' : 'No',
+                    ])
+                  )
+                }
+              >
+                <FileSpreadsheet className="w-4 h-4" />
+                <span>{lang === 'ar' ? 'تصدير CSV' : 'Export CSV'}</span>
+              </SecondaryButton>
+            </div>
           }
         />
 
@@ -1854,20 +2080,53 @@ export function AdminDashboard({
             columns={[
               {
                 key: 'code',
-                header: lang === 'ar' ? 'الكود' : 'Code',
+                header: lang === 'ar' ? 'الكود ورمز PIN' : 'Code & PIN',
                 render: (r) => (
-                  <button
-                    type="button"
-                    onClick={() => void copyCode(r.student_code)}
-                    className="inline-flex items-center gap-1 font-mono-tabular text-xs font-bold text-[#0F766E] dark:text-[#2DD4BF] hover:underline cursor-pointer"
-                    title={lang === 'ar' ? 'نسخ الكود' : 'Copy Code'}
-                  >
-                    <span>{r.student_code}</span>
-                    <Copy className="w-3 h-3" />
-                  </button>
+                  <div className="space-y-1">
+                    <button
+                      type="button"
+                      onClick={() => void copyCode(r.student_code)}
+                      className="inline-flex items-center gap-1 font-mono-tabular text-xs font-bold text-[#0F766E] dark:text-[#2DD4BF] hover:underline cursor-pointer"
+                      title={lang === 'ar' ? 'نسخ الكود' : 'Copy Code'}
+                    >
+                      <span>{r.student_code}</span>
+                      <Copy className="w-3 h-3" />
+                    </button>
+                    <div className="flex flex-wrap items-center gap-1 text-[10px] font-bold">
+                      <span
+                        className={`px-1.5 py-0.5 rounded ${
+                          r.has_pin
+                            ? 'bg-[#0F766E]/10 text-[#0F766E] dark:text-[#2DD4BF]'
+                            : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                        }`}
+                      >
+                        {r.has_pin ? (lang === 'ar' ? 'PIN مفعّل' : 'PIN Set') : lang === 'ar' ? 'بدون PIN' : 'No PIN'}
+                      </span>
+                      {r.honor_roll_consent && (
+                        <span className="px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-700 dark:text-emerald-300">
+                          {lang === 'ar' ? 'موافق للشرف' : 'Honor OK'}
+                        </span>
+                      )}
+                    </div>
+                  </div>
                 ),
               },
-              { key: 'name', header: lang === 'ar' ? 'الطالب' : 'Student', render: (r) => r.full_name_ar },
+              {
+                key: 'name',
+                header: lang === 'ar' ? 'الطالب' : 'Student',
+                render: (r) => (
+                  <div className="flex items-center gap-2.5">
+                    <span className="w-8 h-8 rounded-full overflow-hidden bg-[#F2EFE6] dark:bg-[#13284A] border border-[#D6CDB4] dark:border-[#294A7D] flex items-center justify-center shrink-0">
+                      {r.photo_url ? (
+                        <img src={r.photo_url} alt={r.full_name_ar} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                      ) : (
+                        <User className="w-4 h-4 text-[#0F766E] dark:text-[#2DD4BF]" />
+                      )}
+                    </span>
+                    <span className="font-bold">{r.full_name_ar}</span>
+                  </div>
+                ),
+              },
               {
                 key: 'guardian',
                 header: lang === 'ar' ? 'ولي الأمر' : 'Guardian',
@@ -1917,6 +2176,15 @@ export function AdminDashboard({
                 align: 'end',
                 render: (r) => (
                   <div className="inline-flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={resettingPinStudentId === r.id}
+                      onClick={() => void handleResetStudentPin(r)}
+                      className="p-1.5 text-[#C98A1E] hover:bg-[#C98A1E]/10 rounded-lg cursor-pointer"
+                      title={lang === 'ar' ? 'إصدار أو تجديد رمز PIN' : 'Issue / Reset 4-Digit PIN'}
+                    >
+                      <KeyRound className="w-4 h-4" />
+                    </button>
                     <button onClick={() => startEditStudent(r)} className="p-1.5 text-[#0F766E] dark:text-[#2DD4BF] hover:bg-[#0F766E]/10 rounded-lg cursor-pointer" title={lang === 'ar' ? 'تعديل' : 'Edit'}>
                       <Pencil className="w-4 h-4" />
                     </button>
@@ -4236,19 +4504,28 @@ export function AdminDashboard({
   if (activeTab === 'admissions') {
     const decide = async (id: number, decision: 'approved' | 'rejected') => {
       try {
-        const res = await apiFetch<{ ok: boolean; student_code?: string; temporary_password?: string }>(
+        const res = await apiFetch<{ ok: boolean; student_code?: string; student_pin?: string; temporary_password?: string }>(
           `/api/admin/admissions/${id}/decision`,
           { method: 'POST', body: JSON.stringify({ decision }) }
         );
         if (decision === 'approved') {
+          if (res.student_code && res.student_pin) {
+            setIssuedPinNotice([
+              {
+                student_code: res.student_code,
+                full_name_ar: res.student_code,
+                pin: res.student_pin,
+              },
+            ]);
+          }
           toast(
             res.temporary_password
               ? lang === 'ar'
-                ? `تم القبول وتفعيل الحساب (${res.student_code || ''}) — كلمة المرور المؤقتة: ${res.temporary_password}`
-                : `Approved & linked (${res.student_code || ''}) — Temp password: ${res.temporary_password}`
+                ? `تم القبول وتفعيل الحساب (${res.student_code || ''})${res.student_pin ? ` · رمز PIN: ${res.student_pin}` : ''} — كلمة المرور المؤقتة: ${res.temporary_password}`
+                : `Approved & linked (${res.student_code || ''})${res.student_pin ? ` · PIN: ${res.student_pin}` : ''} — Temp password: ${res.temporary_password}`
               : lang === 'ar'
-              ? `تم القبول وتفعيل حساب الطالب بكلمة مروره (${res.student_code || ''})`
-              : `Approved & student account activated (${res.student_code || ''})`,
+              ? `تم القبول وتفعيل حساب الطالب بكلمة مروره (${res.student_code || ''})${res.student_pin ? ` · رمز PIN: ${res.student_pin}` : ''}`
+              : `Approved & student account activated (${res.student_code || ''})${res.student_pin ? ` · PIN: ${res.student_pin}` : ''}`,
             'success'
           );
         } else {
@@ -5008,6 +5285,577 @@ export function AdminDashboard({
             <div className="text-xs text-slate-500">{lang === 'ar' ? 'يُحفظ التعديل تلقائياً عند الخروج من الحقل.' : 'Saves automatically on blur.'}</div>
           </Card>
         ))}
+      </div>
+    );
+  }
+
+  if (activeTab === 'honors') {
+    const honorItems = honorRollQuery.data?.items || [];
+    const studentOptions = honorRollQuery.data?.studentOptions || [];
+    const effectiveHonorStudentId = studentOptions.some((s) => String(s.id) === honorForm.student_id)
+      ? honorForm.student_id
+      : String(studentOptions[0]?.id || '');
+    const selectedStudentOpt = studentOptions.find((s) => String(s.id) === effectiveHonorStudentId) || null;
+    const selectedStudentHasConsent = Boolean(selectedStudentOpt?.honor_roll_consent);
+    const selectedStudentAllowsPhoto = Boolean(selectedStudentOpt?.honor_roll_consent && selectedStudentOpt?.honor_roll_show_photo);
+
+    const resetHonorForm = () => {
+      setEditingHonorId(null);
+      setHonorForm({
+        student_id: String(studentOptions[0]?.id || ''),
+        category: 'top_achiever',
+        rank_order: '1',
+        stage_label: studentOptions[0]?.level_name_ar || '',
+        subject_label: '',
+        badge_label: 'امتياز',
+        score_label: '99%',
+        month_label: '',
+        is_active: true,
+        show_photo: Boolean(studentOptions[0]?.honor_roll_consent && studentOptions[0]?.honor_roll_show_photo),
+      });
+    };
+
+    const handleSaveHonor = async (e: React.FormEvent) => {
+      e.preventDefault();
+      if (!effectiveHonorStudentId) {
+        toast(lang === 'ar' ? 'يرجى إضافة طالب أولاً' : 'Please add a student first', 'error');
+        return;
+      }
+      if (!selectedStudentHasConsent && (!editingHonorId || honorForm.is_active)) {
+        toast(
+          lang === 'ar'
+            ? 'لا يمكن نشر الطالب في لوحة الشرف العامة قبل تفعيل موافقة ولي الأمر أو الطالب من لوحة التحكم الخاصة به.'
+            : 'Guardian or student Honor Roll consent must be enabled in their dashboard first.',
+          'error'
+        );
+        return;
+      }
+      setSavingHonor(true);
+      try {
+        const payload = {
+          student_id: Number(effectiveHonorStudentId),
+          category: honorForm.category,
+          rank_order: Number(honorForm.rank_order) || 1,
+          stage_label: honorForm.stage_label.trim() || selectedStudentOpt?.level_name_ar || '',
+          subject_label: honorForm.subject_label.trim(),
+          badge_label: honorForm.badge_label.trim() || 'امتياز',
+          score_label: honorForm.score_label.trim(),
+          month_label: honorForm.month_label.trim(),
+          is_active: honorForm.is_active,
+          show_photo: selectedStudentAllowsPhoto ? honorForm.show_photo : false,
+        };
+        if (editingHonorId) {
+          await apiFetch(`/api/admin/honor-roll/${editingHonorId}`, {
+            method: 'PATCH',
+            body: JSON.stringify(payload),
+          });
+          toast(lang === 'ar' ? 'تم تحديث بطاقة لوحة الشرف بنجاح' : 'Honor roll entry updated', 'success');
+        } else {
+          await apiFetch('/api/admin/honor-roll', {
+            method: 'POST',
+            body: JSON.stringify(payload),
+          });
+          toast(lang === 'ar' ? 'تمت إضافة الطالب إلى لوحة الشرف بنجاح' : 'Student added to Honor Roll', 'success');
+        }
+        resetHonorForm();
+        void qc.invalidateQueries({ queryKey: queryKeys.adminHonorRoll });
+        void qc.invalidateQueries({ queryKey: queryKeys.publicOverview });
+      } catch (err) {
+        toast(err instanceof Error ? err.message : 'Unable to save honor entry', 'error');
+      } finally {
+        setSavingHonor(false);
+      }
+    };
+
+    const handleQuickToggleHonor = async (item: AdminHonorRollItem, patch: Partial<Pick<AdminHonorRollItem, 'is_active' | 'show_photo'>>) => {
+      try {
+        await apiFetch(`/api/admin/honor-roll/${item.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify(patch),
+        });
+        toast(lang === 'ar' ? 'تم تحديث الإعدادات' : 'Updated', 'success');
+        void qc.invalidateQueries({ queryKey: queryKeys.adminHonorRoll });
+        void qc.invalidateQueries({ queryKey: queryKeys.publicOverview });
+      } catch (err) {
+        toast(err instanceof Error ? err.message : 'Update failed', 'error');
+      }
+    };
+
+    const handleDeleteHonor = async (id: string) => {
+      setDeletingHonorId(id);
+      try {
+        await apiFetch(`/api/admin/honor-roll/${id}`, { method: 'DELETE' });
+        toast(lang === 'ar' ? 'تم حذف التكريم من لوحة الشرف' : 'Removed from Honor Roll', 'info');
+        void qc.invalidateQueries({ queryKey: queryKeys.adminHonorRoll });
+        void qc.invalidateQueries({ queryKey: queryKeys.publicOverview });
+      } catch (err) {
+        toast(err instanceof Error ? err.message : 'Delete failed', 'error');
+      } finally {
+        setDeletingHonorId(null);
+      }
+    };
+
+    const handleUploadHonorStudentPhoto = async (studentId: number, file: File) => {
+      if (file.size > 8 * 1024 * 1024) {
+        toast(lang === 'ar' ? 'حجم الصورة يتجاوز 8 ميجابايت' : 'Max 8 MB', 'error');
+        return;
+      }
+      setUploadingStudentPhotoId(studentId);
+      try {
+        const base64Data = await compressImageFileToWebPDataUrl(file, {
+          maxWidth: 512,
+          maxHeight: 512,
+          quality: 0.85,
+        });
+        await apiFetch(`/api/students/${studentId}/photo`, {
+          method: 'POST',
+          body: JSON.stringify({ base64Data }),
+        });
+        toast(lang === 'ar' ? 'تم رفع صورة الطالب بنجاح' : 'Photo uploaded', 'success');
+        void qc.invalidateQueries({ queryKey: queryKeys.adminHonorRoll });
+        void qc.invalidateQueries({ queryKey: queryKeys.publicOverview });
+      } catch (err) {
+        toast(err instanceof Error ? err.message : 'Upload failed', 'error');
+      } finally {
+        setUploadingStudentPhotoId(null);
+      }
+    };
+
+    const topAchievers = honorItems.filter((h) => h.category === 'top_achiever');
+    const monthlyStars = honorItems.filter((h) => h.category === 'monthly_star');
+
+    return (
+      <div className="space-y-6">
+        <div className="space-y-1">
+          <h2 className="text-xl font-extrabold flex items-center gap-2">
+            <Trophy className="w-5 h-5 text-[#C98A1E]" />
+            <span>{lang === 'ar' ? 'إدارة لوحة الشرف والأوائل (حصرية للمدير)' : 'Honor Roll & Monthly Stars Manager'}</span>
+          </h2>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            {lang === 'ar'
+              ? 'اختر الطلاب المتميزين لعرضهم في قسم «لوحة شرف الأوائل» و«لوحة شرف نجوم الشهر» بالصفحة الرئيسية وفق موافقة ولي الأمر وإعدادات الخصوصية الخاصة بكل طالب.'
+              : 'Select distinguished students to feature in Top Achievers and Monthly Stars on the homepage, respecting guardian privacy consent.'}
+          </p>
+        </div>
+
+        <Card className="p-6 space-y-4">
+          <div className="flex items-center justify-between">
+            <h3 className="text-base font-extrabold">
+              {editingHonorId
+                ? lang === 'ar'
+                  ? 'تعديل بيانات التكريم'
+                  : 'Edit Honor Entry'
+                : lang === 'ar'
+                ? 'إضافة طالب جديد للوحة الشرف'
+                : 'Add Student to Honor Roll'}
+            </h3>
+            {editingHonorId && (
+              <button type="button" onClick={resetHonorForm} className="text-xs text-slate-500 hover:underline cursor-pointer">
+                {lang === 'ar' ? 'إلغاء التعديل' : 'Cancel Edit'}
+              </button>
+            )}
+          </div>
+
+          <form onSubmit={handleSaveHonor} className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="space-y-1">
+                <label className="text-xs font-bold">{lang === 'ar' ? 'الطالب' : 'Student'}</label>
+                <select
+                  value={effectiveHonorStudentId}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    const opt = studentOptions.find((s) => String(s.id) === nextId);
+                    setHonorForm((prev) => ({
+                      ...prev,
+                      student_id: nextId,
+                      stage_label: prev.stage_label || opt?.level_name_ar || '',
+                      show_photo: Boolean(opt?.honor_roll_consent && opt?.honor_roll_show_photo),
+                    }));
+                  }}
+                  className="w-full rounded-xl border border-[#D6CDB4] dark:border-[#294A7D] bg-[#FAF8F3] dark:bg-[#091529] px-3 py-2 text-sm"
+                >
+                  {studentOptions.length === 0 && <option value="">{lang === 'ar' ? 'لا يوجد طلاب' : 'No students'}</option>}
+                  {studentOptions.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.full_name_ar} ({s.student_code}) —{' '}
+                      {s.honor_roll_consent
+                        ? lang === 'ar'
+                          ? '✓ موافق'
+                          : '✓ Consented'
+                        : lang === 'ar'
+                        ? '✗ لم يوافق'
+                        : '✗ No Consent'}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-bold">{lang === 'ar' ? 'القسم في الصفحة الرئيسية' : 'Honor Category'}</label>
+                <select
+                  value={honorForm.category}
+                  onChange={(e) => setHonorForm({ ...honorForm, category: e.target.value as 'top_achiever' | 'monthly_star' })}
+                  className="w-full rounded-xl border border-[#D6CDB4] dark:border-[#294A7D] bg-[#FAF8F3] dark:bg-[#091529] px-3 py-2 text-sm"
+                >
+                  <option value="top_achiever">{lang === 'ar' ? 'لوحة شرف الأوائل' : 'Top Achievers Board'}</option>
+                  <option value="monthly_star">{lang === 'ar' ? 'لوحة شرف نجوم الشهر' : 'Monthly Stars Board'}</option>
+                </select>
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-bold">{lang === 'ar' ? 'الترتيب (1، 2، 3...)' : 'Rank Order'}</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={99}
+                  value={honorForm.rank_order}
+                  onChange={(e) => setHonorForm({ ...honorForm, rank_order: e.target.value })}
+                  className="w-full rounded-xl border border-[#D6CDB4] dark:border-[#294A7D] bg-[#FAF8F3] dark:bg-[#091529] px-3 py-2 text-sm tabular-nums"
+                />
+              </div>
+
+              <input
+                placeholder={lang === 'ar' ? 'المرحلة / الصف (مثال: الثاني متوسط)' : 'Stage / Grade'}
+                value={honorForm.stage_label}
+                onChange={(e) => setHonorForm({ ...honorForm, stage_label: e.target.value })}
+                className="rounded-xl border border-[#D6CDB4] dark:border-[#294A7D] bg-[#FAF8F3] dark:bg-[#091529] px-3 py-2 text-sm"
+              />
+              <input
+                placeholder={lang === 'ar' ? 'المادة / التميز (مثال: لغة إنجليزية / قرآن)' : 'Subject'}
+                value={honorForm.subject_label}
+                onChange={(e) => setHonorForm({ ...honorForm, subject_label: e.target.value })}
+                className="rounded-xl border border-[#D6CDB4] dark:border-[#294A7D] bg-[#FAF8F3] dark:bg-[#091529] px-3 py-2 text-sm"
+              />
+              <input
+                placeholder={lang === 'ar' ? 'الدرجة أو النسبة (مثال: 99%)' : 'Score Label (e.g. 99%)'}
+                value={honorForm.score_label}
+                onChange={(e) => setHonorForm({ ...honorForm, score_label: e.target.value })}
+                className="rounded-xl border border-[#D6CDB4] dark:border-[#294A7D] bg-[#FAF8F3] dark:bg-[#091529] px-3 py-2 text-sm"
+              />
+              <input
+                placeholder={lang === 'ar' ? 'وسام التميز (مثال: امتياز)' : 'Badge Label (e.g. Excellence)'}
+                value={honorForm.badge_label}
+                onChange={(e) => setHonorForm({ ...honorForm, badge_label: e.target.value })}
+                className="rounded-xl border border-[#D6CDB4] dark:border-[#294A7D] bg-[#FAF8F3] dark:bg-[#091529] px-3 py-2 text-sm"
+              />
+              <input
+                placeholder={lang === 'ar' ? 'اسم الشهر (مثال: شهر 12 / ديسمبر)' : 'Month Label (optional)'}
+                value={honorForm.month_label}
+                onChange={(e) => setHonorForm({ ...honorForm, month_label: e.target.value })}
+                className="rounded-xl border border-[#D6CDB4] dark:border-[#294A7D] bg-[#FAF8F3] dark:bg-[#091529] px-3 py-2 text-sm sm:col-span-2"
+              />
+            </div>
+
+            {selectedStudentOpt && (
+              <div className="space-y-3">
+                <div
+                  className={`p-3.5 rounded-xl border flex items-start gap-2.5 text-xs ${
+                    selectedStudentHasConsent
+                      ? 'border-[#0F766E]/40 bg-[#0F766E]/10 text-[#0F766E] dark:text-[#2DD4BF]'
+                      : 'border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300'
+                  }`}
+                >
+                  {selectedStudentHasConsent ? (
+                    <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5" />
+                  ) : (
+                    <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
+                  )}
+                  <div className="space-y-0.5">
+                    <div className="font-extrabold">
+                      {selectedStudentHasConsent
+                        ? lang === 'ar'
+                          ? 'ولي الأمر/الطالب موافق على النشر في لوحة الشرف العامة'
+                          : 'Guardian/Student consented to public Honor Roll display'
+                        : lang === 'ar'
+                        ? 'لم يوافق ولي الأمر أو الطالب على الظهور في لوحة الشرف بعد'
+                        : 'Guardian/Student has not consented to public Honor Roll display yet'}
+                    </div>
+                    <div className="opacity-90">
+                      {selectedStudentHasConsent
+                        ? lang === 'ar'
+                          ? `طريقة العرض المختارة: ${
+                              selectedStudentOpt.honor_roll_display_mode === 'full_name'
+                                ? 'الاسم الكامل'
+                                : 'الاسم الأول فقط'
+                            } · عرض الصورة: ${selectedStudentAllowsPhoto ? 'مسموح' : 'مخفية حسب رغبة الأسرة'}`
+                          : `Name mode: ${selectedStudentOpt.honor_roll_display_mode === 'full_name' ? 'Full name' : 'First name only'} · Photo: ${selectedStudentAllowsPhoto ? 'Allowed' : 'Hidden'}`
+                        : lang === 'ar'
+                        ? 'يجب على ولي الأمر أو الطالب تفعيل خيار الموافقة من تبويب «الملف الشخصي وإعدادات الدخول» في لوحة التحكم الخاصة به قبل إضافته.'
+                        : 'Ask the guardian or student to enable Honor Roll consent in their Profile Settings tab before publishing.'}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-[#FAF8F3] dark:bg-[#091529] border border-[#E5DEC9] dark:border-[#233C63] flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <span className="w-11 h-11 rounded-full overflow-hidden border border-[#C98A1E] bg-[#F2EFE6] dark:bg-[#13284A] flex items-center justify-center shrink-0">
+                      {selectedStudentOpt.photo_url ? (
+                        <img src={selectedStudentOpt.photo_url} alt={selectedStudentOpt.full_name_ar} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                      ) : (
+                        <User className="w-5 h-5 text-[#0F766E] dark:text-[#2DD4BF]" />
+                      )}
+                    </span>
+                    <div className="text-xs">
+                      <div className="font-bold">{selectedStudentOpt.full_name_ar}</div>
+                      <div className="text-slate-500">
+                        {selectedStudentOpt.has_photo
+                          ? lang === 'ar'
+                            ? 'توجد صورة شخصية مرفوعة للطالب'
+                            : 'Student photo on file'
+                          : lang === 'ar'
+                          ? 'لا توجد صورة شخصية — سيظهر شعار قبعة التخرج تلقائياً'
+                          : 'No photo uploaded — graduation cap emblem will display'}
+                      </div>
+                    </div>
+                  </div>
+
+                  <label className="inline-flex items-center gap-1.5 rounded-xl border border-[#D6CDB4] dark:border-[#294A7D] bg-white dark:bg-[#0F213E] px-3 py-1.5 text-xs font-bold cursor-pointer hover:border-[#C98A1E] whitespace-nowrap">
+                    <Camera className="w-3.5 h-3.5 text-[#C98A1E]" />
+                    <span>
+                      {uploadingStudentPhotoId === selectedStudentOpt.id
+                        ? lang === 'ar'
+                          ? 'جاري الرفع...'
+                          : 'Uploading...'
+                        : selectedStudentOpt.has_photo
+                        ? lang === 'ar'
+                          ? 'تغيير الصورة'
+                          : 'Change Photo'
+                        : lang === 'ar'
+                        ? 'رفع صورة للطالب الآن'
+                        : 'Upload Student Photo'}
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      disabled={uploadingStudentPhotoId === selectedStudentOpt.id}
+                      className="hidden"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        e.target.value = '';
+                        if (f) void handleUploadHonorStudentPhoto(selectedStudentOpt.id, f);
+                      }}
+                    />
+                  </label>
+                </div>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-5 text-xs font-semibold">
+              <label className="inline-flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={honorForm.is_active}
+                  onChange={(e) => setHonorForm({ ...honorForm, is_active: e.target.checked })}
+                />
+                <span>{lang === 'ar' ? 'نشر وإظهار في الصفحة الرئيسية' : 'Visible on Homepage'}</span>
+              </label>
+              <label className={`inline-flex items-center gap-2 ${selectedStudentAllowsPhoto ? 'cursor-pointer' : 'opacity-50 cursor-not-allowed'}`}>
+                <input
+                  type="checkbox"
+                  disabled={!selectedStudentAllowsPhoto}
+                  checked={selectedStudentAllowsPhoto && honorForm.show_photo}
+                  onChange={(e) => setHonorForm({ ...honorForm, show_photo: e.target.checked })}
+                />
+                <span>
+                  {selectedStudentAllowsPhoto
+                    ? lang === 'ar'
+                      ? 'إظهار صورة الطالب (إن وجدت)'
+                      : 'Show Student Photo (if uploaded)'
+                    : lang === 'ar'
+                    ? 'إظهار صورة الطالب (مقيد بقرار ولي الأمر)'
+                    : 'Show Student Photo (restricted by guardian privacy)'}
+                </span>
+              </label>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              <PrimaryButton
+                type="submit"
+                disabled={savingHonor || !selectedStudentOpt || (!selectedStudentHasConsent && (!editingHonorId || honorForm.is_active))}
+                className="text-xs whitespace-nowrap"
+              >
+                <Trophy className="w-4 h-4" />
+                <span>
+                  {savingHonor
+                    ? lang === 'ar'
+                      ? 'جاري الحفظ...'
+                      : 'Saving...'
+                    : editingHonorId
+                    ? lang === 'ar'
+                      ? 'حفظ التعديلات'
+                      : 'Save Changes'
+                    : lang === 'ar'
+                    ? 'إضافة إلى لوحة الشرف'
+                    : 'Add to Honor Roll'}
+                </span>
+              </PrimaryButton>
+              {editingHonorId && (
+                <SecondaryButton type="button" onClick={resetHonorForm} className="text-xs">
+                  {lang === 'ar' ? 'إلغاء' : 'Cancel'}
+                </SecondaryButton>
+              )}
+            </div>
+          </form>
+        </Card>
+
+        {honorRollQuery.isLoading ? (
+          <AdminTableSkeleton rows={5} />
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            {[
+              { title: lang === 'ar' ? 'لوحة شرف الأوائل' : 'Top Achievers Board', list: topAchievers },
+              { title: lang === 'ar' ? 'لوحة شرف نجوم الشهر' : 'Monthly Stars Board', list: monthlyStars },
+            ].map((group) => (
+              <Card key={group.title} className="p-5 space-y-4">
+                <div className="flex items-center justify-between">
+                  <h3 className="font-extrabold text-base">{group.title}</h3>
+                  <span className="text-xs font-mono-tabular font-bold text-[#0F766E] dark:text-[#2DD4BF]">
+                    {group.list.length}
+                  </span>
+                </div>
+                {group.list.length === 0 ? (
+                  <p className="text-xs text-slate-500 py-4 text-center">
+                    {lang === 'ar' ? 'لا يوجد طلاب مضافون في هذه اللوحة بعد.' : 'No entries in this board yet.'}
+                  </p>
+                ) : (
+                  <div className="space-y-3">
+                    {group.list.map((entry) => {
+                      const entryHasConsent = Boolean(entry.honor_roll_consent);
+                      const entryAllowsPhoto = Boolean(entry.honor_roll_consent && entry.honor_roll_show_photo);
+                      return (
+                      <div
+                        key={entry.id}
+                        className="p-3.5 rounded-xl border border-[#E5DEC9] dark:border-[#233C63] bg-[#FAF8F3] dark:bg-[#091529] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      >
+                        <div className="flex items-center gap-3">
+                          <span className="w-7 h-7 rounded-lg bg-[#C98A1E] text-white font-mono-tabular font-extrabold text-xs flex items-center justify-center shrink-0">
+                            {entry.rank_order}
+                          </span>
+                          <span className="w-10 h-10 rounded-full overflow-hidden border border-[#C98A1E] bg-[#0F766E] text-white flex items-center justify-center shrink-0">
+                            {entryAllowsPhoto && entry.show_photo && entry.photo_url ? (
+                              <img src={entry.photo_url} alt={entry.student_name_ar} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                            ) : (
+                              <User className="w-4 h-4" />
+                            )}
+                          </span>
+                          <div className="space-y-0.5 text-xs">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-extrabold text-sm">{entry.student_name_ar}</span>
+                              {!entryHasConsent ? (
+                                <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-bold">
+                                  {lang === 'ar' ? 'بانتظار موافقة الأسرة' : 'Awaiting Consent'}
+                                </span>
+                              ) : (
+                                <span className="px-1.5 py-0.5 rounded bg-[#0F766E]/10 text-[#0F766E] dark:text-[#2DD4BF] text-[10px] font-bold">
+                                  {entry.honor_roll_display_mode === 'full_name'
+                                    ? lang === 'ar'
+                                      ? 'الاسم الكامل'
+                                      : 'Full name'
+                                    : lang === 'ar'
+                                    ? 'الاسم الأول فقط'
+                                    : 'First name'}
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-slate-500 dark:text-slate-400">
+                              {[entry.stage_label, entry.subject_label, entry.score_label || entry.badge_label, entry.month_label]
+                                .filter(Boolean)
+                                .join(' · ')}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            disabled={!entry.is_active && !entryHasConsent}
+                            onClick={() => void handleQuickToggleHonor(entry, { is_active: !entry.is_active })}
+                            title={
+                              !entry.is_active && !entryHasConsent
+                                ? lang === 'ar'
+                                  ? 'موافقة ولي الأمر مطلوبة قبل النشر'
+                                  : 'Guardian consent required'
+                                : undefined
+                            }
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${
+                              !entry.is_active && !entryHasConsent ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
+                            } ${
+                              entry.is_active && entryHasConsent
+                                ? 'bg-[#0F766E] text-white'
+                                : 'bg-slate-200 dark:bg-[#162C4E] text-slate-600 dark:text-slate-300'
+                            }`}
+                          >
+                            {entry.is_active && entryHasConsent
+                              ? lang === 'ar'
+                                ? 'منشور'
+                                : 'Active'
+                              : !entryHasConsent
+                              ? lang === 'ar'
+                                ? 'موقوف لعدم الموافقة'
+                                : 'Blocked'
+                              : lang === 'ar'
+                              ? 'مخفي'
+                              : 'Hidden'}
+                          </button>
+                          {entry.has_photo && (
+                            <button
+                              type="button"
+                              disabled={!entryAllowsPhoto}
+                              onClick={() => void handleQuickToggleHonor(entry, { show_photo: !entry.show_photo })}
+                              className={`px-2 py-1 rounded-lg border border-[#D6CDB4] dark:border-[#294A7D] text-[11px] font-bold ${
+                                entryAllowsPhoto ? 'cursor-pointer' : 'opacity-50 cursor-not-allowed'
+                              }`}
+                            >
+                              {entryAllowsPhoto && entry.show_photo
+                                ? lang === 'ar'
+                                  ? 'الصورة ظاهرة'
+                                  : 'Photo On'
+                                : lang === 'ar'
+                                ? 'الصورة مخفية'
+                                : 'Photo Off'}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingHonorId(entry.id);
+                              setHonorForm({
+                                student_id: String(entry.student_id),
+                                category: entry.category,
+                                rank_order: String(entry.rank_order),
+                                stage_label: entry.stage_label || '',
+                                subject_label: entry.subject_label || '',
+                                badge_label: entry.badge_label || 'امتياز',
+                                score_label: entry.score_label || '',
+                                month_label: entry.month_label || '',
+                                is_active: entry.is_active,
+                                show_photo: entry.show_photo,
+                              });
+                            }}
+                            className="p-1.5 text-[#0F766E] dark:text-[#2DD4BF] hover:bg-[#0F766E]/10 rounded-lg cursor-pointer"
+                            title={lang === 'ar' ? 'تعديل' : 'Edit'}
+                          >
+                            <Pencil className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={deletingHonorId === entry.id}
+                            onClick={() => void handleDeleteHonor(entry.id)}
+                            className="p-1.5 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg cursor-pointer"
+                            title={lang === 'ar' ? 'حذف' : 'Delete'}
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </Card>
+            ))}
+          </div>
+        )}
       </div>
     );
   }

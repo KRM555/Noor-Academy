@@ -1,5 +1,8 @@
 import crypto from 'node:crypto';
+import { promisify } from 'node:util';
 import type { SupabaseClient } from '@supabase/supabase-js';
+
+const scryptAsync = promisify(crypto.scrypt);
 
 export const APPLICATION_VAULT_BUCKET = 'application-vault';
 
@@ -76,10 +79,71 @@ export interface LessonMetaRecord {
   teacher_id?: number | null;
 }
 
+export interface StudentPhotoMetaRecord {
+  student_id: number;
+  storage_path: string;
+  mime: string;
+  size_bytes?: number;
+  uploaded_by?: string;
+  updated_at: string;
+}
+
+export interface HonorRollRecord {
+  id: string;
+  student_id: number;
+  category: 'top_achiever' | 'monthly_star';
+  rank_order: number;
+  score_label: string;
+  stage_label: string;
+  subject_label: string;
+  badge_label: string;
+  month_label: string;
+  show_photo: boolean;
+  is_active: boolean;
+  created_by?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface StudentCodeAuthRecord {
+  student_id: number;
+  student_code?: string;
+  has_custom_password: boolean;
+  allow_code_login: boolean;
+  password_salt?: string;
+  password_hash?: string;
+  pin_salt?: string;
+  pin_hash?: string;
+  pin_updated_at?: string | null;
+  first_password_set_at?: string | null;
+  updated_at: string;
+}
+
+export interface StudentPrivacyRecord {
+  student_id: number;
+  honor_roll_consent: boolean;
+  honor_roll_show_photo: boolean;
+  honor_roll_display_mode: 'first_name' | 'full_name';
+  updated_by?: string;
+  updated_at: string;
+}
+
+export interface PollResponseRecord {
+  id: string;
+  teaching_rating: number;
+  platform_rating: number;
+  communication_rating: number;
+  favorite_feature?: string;
+  comment?: string;
+  created_at: string;
+}
+
 export const COURSE_COVERS_BUCKET = 'course-covers';
+export const STUDENT_PHOTOS_BUCKET = 'student-photos';
 
 let vaultCheckedAt = 0;
 let coversBucketCheckedAt = 0;
+let studentPhotosBucketCheckedAt = 0;
 
 const VAULT_CACHE_TTL_MS = 30_000;
 let admissionMetasCache: { value: Map<number, AdmissionMetaRecord>; expiresAt: number } | null = null;
@@ -88,8 +152,14 @@ let guardianReqsCache: { value: GuardianRequestRecord[]; expiresAt: number } | n
 let courseMetasCache: { value: Map<number, CourseMetaRecord>; expiresAt: number } | null = null;
 let lessonMetasCache: { value: Map<number, LessonMetaRecord>; expiresAt: number } | null = null;
 let teacherPhonesCache: { value: Map<number, string>; expiresAt: number } | null = null;
+let studentPhotoMetasCache: { value: Map<number, StudentPhotoMetaRecord>; expiresAt: number } | null = null;
+let studentPrivacyMetasCache: { value: Map<number, StudentPrivacyRecord>; expiresAt: number } | null = null;
+let studentCodeAuthsCache: { value: Map<number, StudentCodeAuthRecord>; expiresAt: number } | null = null;
+let honorRollCache: { value: HonorRollRecord[]; expiresAt: number } | null = null;
 const singleCourseMetaCache = new Map<number, { value: CourseMetaRecord | null; expiresAt: number }>();
 const singleLessonMetaCache = new Map<number, { value: LessonMetaRecord | null; expiresAt: number }>();
+const singleStudentPhotoMetaCache = new Map<number, { value: StudentPhotoMetaRecord | null; expiresAt: number }>();
+const singleStudentPrivacyCache = new Map<number, { value: StudentPrivacyRecord | null; expiresAt: number }>();
 
 function invalidateAdmissionMetasCache() {
   admissionMetasCache = null;
@@ -109,6 +179,22 @@ function invalidateLessonMetaCaches(lessonId?: number) {
   lessonMetasCache = null;
   if (typeof lessonId === 'number') singleLessonMetaCache.delete(lessonId);
   else singleLessonMetaCache.clear();
+}
+function invalidateStudentPhotoCaches(studentId?: number) {
+  studentPhotoMetasCache = null;
+  if (typeof studentId === 'number') singleStudentPhotoMetaCache.delete(studentId);
+  else singleStudentPhotoMetaCache.clear();
+}
+function invalidateStudentPrivacyCaches(studentId?: number) {
+  studentPrivacyMetasCache = null;
+  if (typeof studentId === 'number') singleStudentPrivacyCache.delete(studentId);
+  else singleStudentPrivacyCache.clear();
+}
+function invalidateStudentCodeAuthsCache() {
+  studentCodeAuthsCache = null;
+}
+function invalidateHonorRollCache() {
+  honorRollCache = null;
 }
 
 async function ensureApplicationVaultBucket(sb: SupabaseClient): Promise<void> {
@@ -139,6 +225,21 @@ async function ensureCourseCoversBucket(sb: SupabaseClient): Promise<void> {
     }
   }
   coversBucketCheckedAt = Date.now();
+}
+
+async function ensureStudentPhotosBucket(sb: SupabaseClient): Promise<void> {
+  if (Date.now() - studentPhotosBucketCheckedAt < 60_000) return;
+  const { data: bucket } = await sb.storage.getBucket(STUDENT_PHOTOS_BUCKET);
+  if (!bucket) {
+    const { error } = await sb.storage.createBucket(STUDENT_PHOTOS_BUCKET, {
+      public: false,
+      fileSizeLimit: 3 * 1024 * 1024,
+    });
+    if (error && !String(error.message || '').toLowerCase().includes('already exists')) {
+      throw new Error(`Student photos bucket init failed: ${error.message}`);
+    }
+  }
+  studentPhotosBucketCheckedAt = Date.now();
 }
 
 async function listAllVaultFiles(sb: SupabaseClient, folder: string): Promise<Array<{ name: string }>> {
@@ -405,16 +506,16 @@ export async function deleteGuardianRequestsBatch(
   return { failed };
 }
 
-export function hashVaultPassword(password: string): { salt: string; hash: string } {
+export async function hashVaultPassword(password: string): Promise<{ salt: string; hash: string }> {
   const salt = crypto.randomBytes(16).toString('hex');
-  const hash = crypto.scryptSync(password, salt, 64).toString('hex');
-  return { salt, hash };
+  const derived = (await scryptAsync(password, salt, 64)) as Buffer;
+  return { salt, hash: derived.toString('hex') };
 }
 
-export function verifyVaultPassword(password: string, salt: string, expectedHash: string): boolean {
+export async function verifyVaultPassword(password: string, salt: string, expectedHash: string): Promise<boolean> {
   try {
     if (!salt || !expectedHash) return false;
-    const derived = crypto.scryptSync(password, salt, 64);
+    const derived = (await scryptAsync(password, salt, 64)) as Buffer;
     const expected = Buffer.from(expectedHash, 'hex');
     if (derived.length !== expected.length) return false;
     return crypto.timingSafeEqual(derived, expected);
@@ -634,4 +735,223 @@ export async function deletePendingAuthProfileIfSafe(sb: SupabaseClient, profile
   } catch (err) {
     console.warn('[applicationVault] cleanup warning:', err instanceof Error ? err.message : err);
   }
+}
+
+export async function uploadStudentPhotoFile(
+  sb: SupabaseClient,
+  studentId: number,
+  buffer: Buffer,
+  mimeType: string,
+  ext: string
+): Promise<string> {
+  await ensureStudentPhotosBucket(sb);
+  const objectPath = `students/${studentId}/${Date.now()}-${crypto.randomBytes(3).toString('hex')}.${ext}`;
+  const { error } = await sb.storage.from(STUDENT_PHOTOS_BUCKET).upload(objectPath, buffer, {
+    contentType: mimeType,
+    upsert: true,
+  });
+  if (error) {
+    throw new Error(`Student photo upload failed: ${error.message}`);
+  }
+  return objectPath;
+}
+
+export async function removeStudentPhotoFile(sb: SupabaseClient, storagePath: string | null | undefined): Promise<void> {
+  if (!storagePath) return;
+  await ensureStudentPhotosBucket(sb);
+  await sb.storage.from(STUDENT_PHOTOS_BUCKET).remove([storagePath]).catch(() => {});
+}
+
+export async function readStudentPhotoFile(sb: SupabaseClient, storagePath: string): Promise<Buffer | null> {
+  await ensureStudentPhotosBucket(sb);
+  const { data, error } = await sb.storage.from(STUDENT_PHOTOS_BUCKET).download(storagePath);
+  if (error || !data) return null;
+  const ab = await data.arrayBuffer();
+  return Buffer.from(ab);
+}
+
+export async function saveStudentPhotoMeta(sb: SupabaseClient, record: StudentPhotoMetaRecord): Promise<void> {
+  await writeJsonToVault(sb, `student-photos/${record.student_id}.json`, record);
+  invalidateStudentPhotoCaches(record.student_id);
+}
+
+export async function getStudentPhotoMeta(sb: SupabaseClient, studentId: number): Promise<StudentPhotoMetaRecord | null> {
+  const cachedSingle = singleStudentPhotoMetaCache.get(studentId);
+  if (cachedSingle && Date.now() < cachedSingle.expiresAt) {
+    return cachedSingle.value;
+  }
+  if (studentPhotoMetasCache && Date.now() < studentPhotoMetasCache.expiresAt) {
+    return studentPhotoMetasCache.value.get(studentId) ?? null;
+  }
+  const value = await readJsonFromVault<StudentPhotoMetaRecord>(sb, `student-photos/${studentId}.json`);
+  singleStudentPhotoMetaCache.set(studentId, { value, expiresAt: Date.now() + VAULT_CACHE_TTL_MS });
+  return value;
+}
+
+export async function listStudentPhotoMetas(sb: SupabaseClient): Promise<Map<number, StudentPhotoMetaRecord>> {
+  if (studentPhotoMetasCache && Date.now() < studentPhotoMetasCache.expiresAt) {
+    return studentPhotoMetasCache.value;
+  }
+  const result = new Map<number, StudentPhotoMetaRecord>();
+  const files = await listAllVaultFiles(sb, 'student-photos');
+  if (!files.length) {
+    studentPhotoMetasCache = { value: result, expiresAt: Date.now() + VAULT_CACHE_TTL_MS };
+    return result;
+  }
+  const rows = await Promise.all(
+    files.map((f) => readJsonFromVault<StudentPhotoMetaRecord>(sb, `student-photos/${f.name}`))
+  );
+  for (const row of rows) {
+    if (row && typeof row.student_id === 'number') {
+      result.set(row.student_id, row);
+    }
+  }
+  studentPhotoMetasCache = { value: result, expiresAt: Date.now() + VAULT_CACHE_TTL_MS };
+  return result;
+}
+
+export async function deleteStudentPhotoCascade(sb: SupabaseClient, studentId: number): Promise<void> {
+  const meta = await getStudentPhotoMeta(sb, studentId);
+  if (meta?.storage_path) {
+    await removeStudentPhotoFile(sb, meta.storage_path);
+  }
+  await ensureApplicationVaultBucket(sb);
+  await sb.storage.from(APPLICATION_VAULT_BUCKET).remove([`student-photos/${studentId}.json`]).catch(() => {});
+  invalidateStudentPhotoCaches(studentId);
+}
+
+export async function listHonorRoll(sb: SupabaseClient): Promise<HonorRollRecord[]> {
+  if (honorRollCache && Date.now() < honorRollCache.expiresAt) {
+    return honorRollCache.value;
+  }
+  const files = await listAllVaultFiles(sb, 'honor-roll');
+  if (!files.length) {
+    honorRollCache = { value: [], expiresAt: Date.now() + VAULT_CACHE_TTL_MS };
+    return [];
+  }
+  const rows = await Promise.all(
+    files.map((f) => readJsonFromVault<HonorRollRecord>(sb, `honor-roll/${f.name}`))
+  );
+  const sorted = rows
+    .filter((r): r is HonorRollRecord => Boolean(r && typeof r.id === 'string' && typeof r.student_id === 'number'))
+    .sort((a, b) => (a.rank_order - b.rank_order) || (new Date(b.created_at).getTime() - new Date(a.created_at).getTime()));
+  honorRollCache = { value: sorted, expiresAt: Date.now() + VAULT_CACHE_TTL_MS };
+  return sorted;
+}
+
+export async function getHonorRollEntry(sb: SupabaseClient, id: string): Promise<HonorRollRecord | null> {
+  return readJsonFromVault<HonorRollRecord>(sb, `honor-roll/${id}.json`);
+}
+
+export async function saveHonorRollEntry(sb: SupabaseClient, record: HonorRollRecord): Promise<void> {
+  await writeJsonToVault(sb, `honor-roll/${record.id}.json`, record);
+  invalidateHonorRollCache();
+}
+
+export async function deleteHonorRollEntry(sb: SupabaseClient, id: string): Promise<void> {
+  await ensureApplicationVaultBucket(sb);
+  await sb.storage.from(APPLICATION_VAULT_BUCKET).remove([`honor-roll/${id}.json`]).catch(() => {});
+  invalidateHonorRollCache();
+}
+
+export async function deleteHonorRollForStudent(sb: SupabaseClient, studentId: number): Promise<void> {
+  const entries = await listHonorRoll(sb);
+  const matching = entries.filter((e) => e.student_id === studentId);
+  if (!matching.length) return;
+  await removeVaultPathsWithRetry(
+    sb,
+    matching.map((e) => `honor-roll/${e.id}.json`),
+    'honorRollStudent'
+  );
+  invalidateHonorRollCache();
+}
+
+export async function getStudentCodeAuth(sb: SupabaseClient, studentId: number): Promise<StudentCodeAuthRecord | null> {
+  if (studentCodeAuthsCache && Date.now() < studentCodeAuthsCache.expiresAt) {
+    return studentCodeAuthsCache.value.get(studentId) ?? null;
+  }
+  return readJsonFromVault<StudentCodeAuthRecord>(sb, `student-code-auth/${studentId}.json`);
+}
+
+export async function listStudentCodeAuths(sb: SupabaseClient): Promise<Map<number, StudentCodeAuthRecord>> {
+  if (studentCodeAuthsCache && Date.now() < studentCodeAuthsCache.expiresAt) {
+    return studentCodeAuthsCache.value;
+  }
+  const result = new Map<number, StudentCodeAuthRecord>();
+  const files = await listAllVaultFiles(sb, 'student-code-auth');
+  if (!files.length) {
+    studentCodeAuthsCache = { value: result, expiresAt: Date.now() + VAULT_CACHE_TTL_MS };
+    return result;
+  }
+  const rows = await Promise.all(
+    files.map((f) => readJsonFromVault<StudentCodeAuthRecord>(sb, `student-code-auth/${f.name}`))
+  );
+  for (const row of rows) {
+    if (row && typeof row.student_id === 'number') {
+      result.set(row.student_id, row);
+    }
+  }
+  studentCodeAuthsCache = { value: result, expiresAt: Date.now() + VAULT_CACHE_TTL_MS };
+  return result;
+}
+
+export async function saveStudentCodeAuth(sb: SupabaseClient, record: StudentCodeAuthRecord): Promise<void> {
+  await writeJsonToVault(sb, `student-code-auth/${record.student_id}.json`, record);
+  invalidateStudentCodeAuthsCache();
+}
+
+export async function deleteStudentCodeAuth(sb: SupabaseClient, studentId: number): Promise<void> {
+  await ensureApplicationVaultBucket(sb);
+  await sb.storage.from(APPLICATION_VAULT_BUCKET).remove([`student-code-auth/${studentId}.json`]).catch(() => {});
+  invalidateStudentCodeAuthsCache();
+}
+
+export async function getStudentPrivacy(sb: SupabaseClient, studentId: number): Promise<StudentPrivacyRecord | null> {
+  const cachedSingle = singleStudentPrivacyCache.get(studentId);
+  if (cachedSingle && Date.now() < cachedSingle.expiresAt) {
+    return cachedSingle.value;
+  }
+  if (studentPrivacyMetasCache && Date.now() < studentPrivacyMetasCache.expiresAt) {
+    return studentPrivacyMetasCache.value.get(studentId) ?? null;
+  }
+  const value = await readJsonFromVault<StudentPrivacyRecord>(sb, `student-privacy/${studentId}.json`);
+  singleStudentPrivacyCache.set(studentId, { value, expiresAt: Date.now() + VAULT_CACHE_TTL_MS });
+  return value;
+}
+
+export async function listStudentPrivacies(sb: SupabaseClient): Promise<Map<number, StudentPrivacyRecord>> {
+  if (studentPrivacyMetasCache && Date.now() < studentPrivacyMetasCache.expiresAt) {
+    return studentPrivacyMetasCache.value;
+  }
+  const result = new Map<number, StudentPrivacyRecord>();
+  const files = await listAllVaultFiles(sb, 'student-privacy');
+  if (!files.length) {
+    studentPrivacyMetasCache = { value: result, expiresAt: Date.now() + VAULT_CACHE_TTL_MS };
+    return result;
+  }
+  const rows = await Promise.all(
+    files.map((f) => readJsonFromVault<StudentPrivacyRecord>(sb, `student-privacy/${f.name}`))
+  );
+  for (const row of rows) {
+    if (row && typeof row.student_id === 'number') {
+      result.set(row.student_id, row);
+    }
+  }
+  studentPrivacyMetasCache = { value: result, expiresAt: Date.now() + VAULT_CACHE_TTL_MS };
+  return result;
+}
+
+export async function saveStudentPrivacy(sb: SupabaseClient, record: StudentPrivacyRecord): Promise<void> {
+  await writeJsonToVault(sb, `student-privacy/${record.student_id}.json`, record);
+  invalidateStudentPrivacyCaches(record.student_id);
+}
+
+export async function deleteStudentPrivacy(sb: SupabaseClient, studentId: number): Promise<void> {
+  await ensureApplicationVaultBucket(sb);
+  await sb.storage.from(APPLICATION_VAULT_BUCKET).remove([`student-privacy/${studentId}.json`]).catch(() => {});
+  invalidateStudentPrivacyCaches(studentId);
+}
+
+export async function savePollResponse(sb: SupabaseClient, record: PollResponseRecord): Promise<void> {
+  await writeJsonToVault(sb, `poll-responses/${record.id}.json`, record);
 }

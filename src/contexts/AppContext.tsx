@@ -23,11 +23,12 @@ interface AppContextValue {
   user: AuthUser | null;
   authLoading: boolean;
   loginWithCredentials: (
-    email: string,
+    emailOrCode: string,
     password: string,
-    portalRole?: UserRole,
+    portalRole?: UserRole | 'family',
     turnstileToken?: string | null
   ) => Promise<AuthUser>;
+  loginWithStudentCode: (studentCode: string, pin: string, turnstileToken?: string | null) => Promise<AuthUser>;
   setAuthSession: (token: string, user: AuthUser) => void;
   logout: () => void;
   notifications: NotificationItem[];
@@ -164,17 +165,34 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [qc]);
 
   const loginWithCredentials = async (
-    email: string,
+    emailOrCode: string,
     password: string,
-    portalRole?: UserRole,
+    portalRole?: UserRole | 'family',
     turnstileToken?: string | null
   ) => {
     const res = await apiFetch<{ token: string; user: AuthUser }>('/api/auth/login', {
       method: 'POST',
       body: JSON.stringify({
-        email,
+        identifier: emailOrCode,
+        email: emailOrCode,
         password,
         ...(portalRole ? { portalRole } : {}),
+        ...(turnstileToken ? { turnstileToken } : {}),
+      }),
+    });
+    setStoredToken(res.token);
+    setStoredSessionHint(res.user);
+    setUser(res.user);
+    void qc.invalidateQueries({ queryKey: queryKeys.notifications(res.user.id) });
+    return res.user;
+  };
+
+  const loginWithStudentCode = async (studentCode: string, pin: string, turnstileToken?: string | null) => {
+    const res = await apiFetch<{ token: string; user: AuthUser }>('/api/auth/login-code', {
+      method: 'POST',
+      body: JSON.stringify({
+        student_code: studentCode.trim().toUpperCase(),
+        pin: pin.trim(),
         ...(turnstileToken ? { turnstileToken } : {}),
       }),
     });
@@ -229,6 +247,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         user,
         authLoading,
         loginWithCredentials,
+        loginWithStudentCode,
         setAuthSession,
         logout,
         notifications,

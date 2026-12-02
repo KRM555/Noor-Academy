@@ -2,10 +2,9 @@ import React, { useEffect, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { CheckCircle2, ExternalLink, ShieldCheck, Eye, EyeOff } from 'lucide-react';
+import { CheckCircle2, ShieldCheck, Eye, EyeOff } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import { apiFetch } from '../../lib/api';
-import { buildGoogleOAuthPopupRequest, isBrowserSupabaseConfigured, waitForGoogleOAuthToken } from '../../lib/supabase';
 import { tField } from '../../i18n/translations';
 import type { Course, Level } from '../../types';
 import { Card, PrimaryButton, SecondaryButton } from '../../components/ui/CommonUI';
@@ -49,16 +48,12 @@ export function AdmissionPage({
 }) {
   const { lang, toast } = useApp();
   const [submittedInfo, setSubmittedInfo] = useState<{ id: number; email: string } | null>(null);
-  const [googlePrefillLoading, setGooglePrefillLoading] = useState(false);
-  const [googleAccessToken, setGoogleAccessToken] = useState<string | null>(null);
-  const [blockedOAuthUrl, setBlockedOAuthUrl] = useState<string | null>(null);
   const [showStudentPass, setShowStudentPass] = useState(false);
   const [showStudentConfirm, setShowStudentConfirm] = useState(false);
   const [sameEmailForGuardian, setSameEmailForGuardian] = useState(true);
   const [turnstileSiteKey, setTurnstileSiteKey] = useState<string | null>(null);
   const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
   const [turnstileResetKey, setTurnstileResetKey] = useState(0);
-  const googleEnabled = isBrowserSupabaseConfigured();
 
   useEffect(() => {
     fetch('/api/auth/config')
@@ -90,19 +85,6 @@ export function AdmissionPage({
     }
   }, [courses, levels, preselectedCourseId, preselectedLevelId, studentForm]);
 
-  useEffect(() => {
-    try {
-      const raw = sessionStorage.getItem('nb_google_prefill');
-      if (!raw) return;
-      sessionStorage.removeItem('nb_google_prefill');
-      const parsed = JSON.parse(raw) as { email?: string; full_name?: string };
-      if (parsed.email && !studentForm.getValues('student_email')) studentForm.setValue('student_email', parsed.email);
-      if (parsed.full_name && !studentForm.getValues('student_name')) studentForm.setValue('student_name', parsed.full_name);
-    } catch {
-      // ignore
-    }
-  }, [studentForm]);
-
   const watchedStudentEmail = studentForm.watch('student_email');
   useEffect(() => {
     if (sameEmailForGuardian && watchedStudentEmail !== undefined) {
@@ -111,44 +93,6 @@ export function AdmissionPage({
       });
     }
   }, [sameEmailForGuardian, watchedStudentEmail, studentForm]);
-
-  const handleGooglePrefill = async () => {
-    setGooglePrefillLoading(true);
-    setBlockedOAuthUrl(null);
-    const popup = window.open('about:blank', 'nb_google_oauth', 'width=520,height=680');
-    try {
-      const { state, url } = await buildGoogleOAuthPopupRequest();
-      if (popup && !popup.closed) {
-        popup.location.href = url;
-      } else {
-        setBlockedOAuthUrl(url);
-      }
-      const accessToken = await waitForGoogleOAuthToken(state, popup);
-      setBlockedOAuthUrl(null);
-      setGoogleAccessToken(accessToken);
-      const res = await apiFetch<{ status: string; googleProfile: { email: string; full_name: string } }>(
-        '/api/auth/google',
-        {
-          method: 'POST',
-          body: JSON.stringify({ access_token: accessToken, intent: 'prefill' }),
-        }
-      );
-      if (res.googleProfile?.email) studentForm.setValue('student_email', res.googleProfile.email, { shouldValidate: true });
-      if (res.googleProfile?.full_name) studentForm.setValue('student_name', res.googleProfile.full_name, { shouldValidate: true });
-      toast(lang === 'ar' ? 'تمت تعبئة الاسم والبريد من حساب Google' : 'Filled name and email from Google', 'success');
-    } catch (err: unknown) {
-      if (popup && !popup.closed) {
-        try {
-          popup.close();
-        } catch {
-          // ignore
-        }
-      }
-      toast(err instanceof Error ? err.message : 'Unable to fetch Google profile', 'error');
-    } finally {
-      setGooglePrefillLoading(false);
-    }
-  };
 
   const onSubmitStudent = async (values: StudentAdmissionValues) => {
     if (turnstileSiteKey && !turnstileToken) {
@@ -170,7 +114,6 @@ export function AdmissionPage({
           recommended_level_id: values.recommended_level_id ? Number(values.recommended_level_id) : null,
           notes: values.notes,
           consent_accepted: values.consent_accepted,
-          ...(googleAccessToken ? { google_access_token: googleAccessToken } : {}),
           ...(turnstileToken ? { turnstileToken } : {}),
         }),
       });
@@ -222,39 +165,6 @@ export function AdmissionPage({
       </div>
 
       <Card className="p-6 sm:p-8 space-y-5">
-        {googleEnabled && (
-          <div className="p-3.5 rounded-xl border border-[#E5DEC9] dark:border-[#233C63] bg-[#FAF8F3] dark:bg-[#091529] flex flex-wrap items-center justify-between gap-3">
-            <div className="text-xs text-slate-600 dark:text-slate-300">
-              {lang === 'ar'
-                ? 'يمكنك تعبئة الاسم والبريد الإلكتروني لحساب الدخول من Google تلقائياً:'
-                : 'Fill name & verified account email from Google in one click:'}
-            </div>
-            <button
-              type="button"
-              disabled={googlePrefillLoading}
-              onClick={handleGooglePrefill}
-              className="inline-flex items-center gap-2 rounded-xl border border-[#D6CDB4] dark:border-[#294A7D] bg-white dark:bg-[#0F213E] px-3.5 py-2 text-xs font-bold hover:bg-[#F2EFE6] dark:hover:bg-[#13284A] cursor-pointer disabled:opacity-60"
-            >
-              <span>
-                {googlePrefillLoading
-                  ? lang === 'ar' ? 'بانتظار Google...' : 'Waiting...'
-                  : lang === 'ar' ? 'تعبئة من حساب Google' : 'Fill with Google'}
-              </span>
-            </button>
-            {blockedOAuthUrl && (
-              <a
-                href={blockedOAuthUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="w-full inline-flex items-center gap-1.5 text-xs font-bold text-[#0F766E] dark:text-[#2DD4BF] hover:underline"
-              >
-                <ExternalLink className="w-3.5 h-3.5" />
-                <span>{lang === 'ar' ? 'افتح نافذة Google للمصادقة' : 'Open Google Sign-In'}</span>
-              </a>
-            )}
-          </div>
-        )}
-
         <form onSubmit={studentForm.handleSubmit(onSubmitStudent)} className="space-y-5">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-1.5">
