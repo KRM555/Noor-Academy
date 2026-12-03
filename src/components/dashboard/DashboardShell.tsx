@@ -254,7 +254,7 @@ export function DashboardShell({
               <ShieldAlert className="w-10 h-10 text-red-600 mx-auto" />
               <h2 className="text-xl font-bold">{t.accessDenied}</h2>
               <PrimaryButton onClick={() => visibleTabs[0] && onSelectTab(visibleTabs[0].id)}>
-                {lang === 'ar' ? 'الانتقال إلى لوحتي' : 'Go to My Dashboard'}
+                {lang === 'ar' ? 'الانتقال إلى ملفي الشخصي' : 'Go to My Profile'}
               </PrimaryButton>
             </Card>
           )}

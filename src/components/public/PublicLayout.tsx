@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Sun, Moon, Menu, X, Globe, LogIn, LayoutDashboard } from 'lucide-react';
+import { Sun, Moon, Menu, X, Globe, LogIn, User } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import { dict } from '../../i18n/translations';
 import { AcademyLogo } from '../ui/CommonUI';
@@ -26,6 +26,7 @@ export function PublicLayout({ currentPath, onNavigate, children }: PublicLayout
   const navItems = [
     { path: '/courses', label: t.navCourses },
     { path: '/teachers', label: t.navTeachers },
+    { path: '/honor-roll', label: t.navHonorRoll },
     { path: '/games', label: t.navGames },
     { path: '/parents', label: t.parentsCorner },
     { path: '/placement', label: t.navPlacement },
@@ -53,7 +54,7 @@ export function PublicLayout({ currentPath, onNavigate, children }: PublicLayout
           </button>
 
           {/* Zone 2: Concise Single-Line Nav Links */}
-          <nav className="hidden lg:flex items-center gap-4 xl:gap-6 text-sm font-semibold text-slate-700 dark:text-slate-200">
+          <nav className="hidden lg:flex items-center gap-3 xl:gap-5 text-xs xl:text-sm font-semibold text-slate-700 dark:text-slate-200">
             {navItems.map((item) => {
               const active = currentPath === item.path;
               return (
@@ -100,7 +101,7 @@ export function PublicLayout({ currentPath, onNavigate, children }: PublicLayout
                 onClick={() => go('/dashboard')}
                 className="hidden sm:inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold bg-[#0F766E] hover:bg-[#0D625B] text-white whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <LayoutDashboard className="w-3.5 h-3.5" />
+                <User className="w-3.5 h-3.5" />
                 <span>{t.navDashboard}</span>
               </button>
             ) : (
@@ -195,6 +196,7 @@ export function PublicLayout({ currentPath, onNavigate, children }: PublicLayout
               {lang === 'ar' ? 'الأكاديمية' : 'Academy'}
             </h4>
             <ul className="space-y-1.5">
+              <li><button onClick={() => go('/honor-roll')} className="hover:text-[#C98A1E] cursor-pointer">{t.navHonorRoll}</button></li>
               <li><button onClick={() => go('/how-it-works')} className="hover:text-[#C98A1E] cursor-pointer">{lang === 'ar' ? 'كيف نعمل بالتفصيل' : 'How It Works'}</button></li>
               <li><button onClick={() => go('/levels')} className="hover:text-[#C98A1E] cursor-pointer">{t.navLevels}</button></li>
               <li><button onClick={() => go('/parents')} className="hover:text-[#C98A1E] cursor-pointer">{t.parentsCorner}</button></li>

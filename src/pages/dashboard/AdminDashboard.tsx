@@ -5324,8 +5324,8 @@ export function AdminDashboard({
       if (!selectedStudentHasConsent && (!editingHonorId || honorForm.is_active)) {
         toast(
           lang === 'ar'
-            ? 'لا يمكن نشر الطالب في لوحة الشرف العامة قبل تفعيل موافقة ولي الأمر أو الطالب من لوحة التحكم الخاصة به.'
-            : 'Guardian or student Honor Roll consent must be enabled in their dashboard first.',
+            ? 'لا يمكن نشر الطالب في لوحة الشرف العامة قبل تفعيل موافقة ولي الأمر أو الطالب من ملفه الشخصي.'
+            : 'Guardian or student Honor Roll consent must be enabled in their profile first.',
           'error'
         );
         return;
@@ -5426,16 +5426,25 @@ export function AdminDashboard({
 
     return (
       <div className="space-y-6">
-        <div className="space-y-1">
-          <h2 className="text-xl font-extrabold flex items-center gap-2">
-            <Trophy className="w-5 h-5 text-[#C98A1E]" />
-            <span>{lang === 'ar' ? 'إدارة لوحة الشرف والأوائل (حصرية للمدير)' : 'Honor Roll & Monthly Stars Manager'}</span>
-          </h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            {lang === 'ar'
-              ? 'اختر الطلاب المتميزين لعرضهم في قسم «لوحة شرف الأوائل» و«لوحة شرف نجوم الشهر» بالصفحة الرئيسية وفق موافقة ولي الأمر وإعدادات الخصوصية الخاصة بكل طالب.'
-              : 'Select distinguished students to feature in Top Achievers and Monthly Stars on the homepage, respecting guardian privacy consent.'}
-          </p>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-1">
+            <h2 className="text-xl font-extrabold flex items-center gap-2">
+              <Trophy className="w-5 h-5 text-[#C98A1E]" />
+              <span>{lang === 'ar' ? 'إدارة لوحة الشرف والأوائل (حصرية للمدير)' : 'Honor Roll & Monthly Stars Manager'}</span>
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              {lang === 'ar'
+                ? 'اختر الطلاب المتميزين لعرضهم في صفحة لوحة الشرف المستقلة ضمن قسمَي «لوحة شرف الأوائل» و«لوحة شرف نجوم الشهر» وفق موافقة ولي الأمر وإعدادات الخصوصية الخاصة بكل طالب.'
+                : 'Select distinguished students to feature on the dedicated Honor Roll page under Top Achievers and Monthly Stars, respecting guardian privacy consent.'}
+            </p>
+          </div>
+          <a
+            href="/honor-roll"
+            className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold bg-[#F2EFE6] hover:bg-[#E5DEC9] text-[#0F213E] dark:bg-[#162C4E] dark:hover:bg-[#1E3A66] dark:text-[#F8F5EC] border border-[#E5DEC9] dark:border-[#233C63] whitespace-nowrap shrink-0 transition-colors"
+          >
+            <ExternalLink className="w-3.5 h-3.5 text-[#C98A1E]" />
+            <span>{lang === 'ar' ? 'معاينة صفحة لوحة الشرف' : 'View Honor Roll Page'}</span>
+          </a>
         </div>
 
         <Card className="p-6 space-y-4">
@@ -5491,7 +5500,7 @@ export function AdminDashboard({
               </div>
 
               <div className="space-y-1">
-                <label className="text-xs font-bold">{lang === 'ar' ? 'القسم في الصفحة الرئيسية' : 'Honor Category'}</label>
+                <label className="text-xs font-bold">{lang === 'ar' ? 'اللوحة المطلوب النشر فيها' : 'Honor Category'}</label>
                 <select
                   value={honorForm.category}
                   onChange={(e) => setHonorForm({ ...honorForm, category: e.target.value as 'top_achiever' | 'monthly_star' })}
@@ -5580,7 +5589,7 @@ export function AdminDashboard({
                             } · عرض الصورة: ${selectedStudentAllowsPhoto ? 'مسموح' : 'مخفية حسب رغبة الأسرة'}`
                           : `Name mode: ${selectedStudentOpt.honor_roll_display_mode === 'full_name' ? 'Full name' : 'First name only'} · Photo: ${selectedStudentAllowsPhoto ? 'Allowed' : 'Hidden'}`
                         : lang === 'ar'
-                        ? 'يجب على ولي الأمر أو الطالب تفعيل خيار الموافقة من تبويب «الملف الشخصي وإعدادات الدخول» في لوحة التحكم الخاصة به قبل إضافته.'
+                        ? 'يجب على ولي الأمر أو الطالب تفعيل خيار الموافقة من تبويب «الملف الشخصي والصور» في ملفه الشخصي قبل إضافته.'
                         : 'Ask the guardian or student to enable Honor Roll consent in their Profile Settings tab before publishing.'}
                     </div>
                   </div>
@@ -5647,7 +5656,7 @@ export function AdminDashboard({
                   checked={honorForm.is_active}
                   onChange={(e) => setHonorForm({ ...honorForm, is_active: e.target.checked })}
                 />
-                <span>{lang === 'ar' ? 'نشر وإظهار في الصفحة الرئيسية' : 'Visible on Homepage'}</span>
+                <span>{lang === 'ar' ? 'نشر وإظهار في صفحة لوحة الشرف' : 'Visible on Honor Roll Page'}</span>
               </label>
               <label className={`inline-flex items-center gap-2 ${selectedStudentAllowsPhoto ? 'cursor-pointer' : 'opacity-50 cursor-not-allowed'}`}>
                 <input

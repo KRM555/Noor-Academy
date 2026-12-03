@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { Award, Search, CheckCircle2, XCircle, Gamepad2, BookOpen, Clock, ExternalLink, Copy, Check, MessageCircle } from 'lucide-react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Award, Search, CheckCircle2, XCircle, Gamepad2, BookOpen, Clock, ExternalLink, Copy, Check, MessageCircle, Trophy, Star, GraduationCap } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import { apiFetch } from '../../lib/api';
 import { queryKeys } from '../../lib/queryClient';
@@ -819,7 +819,7 @@ export function InfoStaticPage({
         <Card className="p-6 sm:p-8 space-y-4 text-sm sm:text-base leading-relaxed text-slate-700 dark:text-slate-200">
           <p>{lang === 'ar' ? '١. يبدأ ولي الأمر باختبار تحديد المستوى أو تقديم طلب التحاق مباشر.' : '1. Begin with the placement test or submit an admission application.'}</p>
           <p>{lang === 'ar' ? '٢. يراجع مدير الأكاديمية الطلب، ويتم ربط حساب الطالب بالحلقة والمعلم المناسبين.' : '2. Our director reviews the application and matches your child with a certified teacher.'}</p>
-          <p>{lang === 'ar' ? '٣. يدخل الطالب لوحة التحكم ليجد جدول الحصص وروابط البث المباشر والألعاب التعليمية.' : '3. Students sign in to access class links, schedules, and learning games.'}</p>
+          <p>{lang === 'ar' ? '٣. يدخل الطالب ملفه الشخصي ليجد جدول الحصص وروابط البث المباشر والألعاب التعليمية.' : '3. Students sign in to access class links, schedules, and learning games.'}</p>
           <p>{lang === 'ar' ? '٤. يسجل المعلم الحضور والتسميع والتقييم بعد كل حصة بشفافية تامة.' : '4. Teachers record attendance, recitation scores, and qualitative notes after each session.'}</p>
         </Card>
         <PrimaryButton onClick={() => onNavigate('/placement')}>{dict[lang].ctaPlacement}</PrimaryButton>
@@ -1031,3 +1031,256 @@ export function InfoStaticPage({
     </div>
   );
 }
+
+export function HonorRollPage({
+  overview,
+  onNavigate,
+}: {
+  overview: PublicOverview | null;
+  onNavigate: (p: string) => void;
+}) {
+  const { lang } = useApp();
+  const qc = useQueryClient();
+  const [boardFilter, setBoardFilter] = useState<'all' | 'top_achiever' | 'monthly_star'>('all');
+
+  useEffect(() => {
+    void qc.invalidateQueries({ queryKey: queryKeys.publicOverview });
+  }, [qc]);
+
+  const honorRoll = overview?.honorRoll || [];
+  const topAchievers = honorRoll.filter((h) => h.category === 'top_achiever');
+  const monthlyStars = honorRoll.filter((h) => h.category === 'monthly_star');
+
+  const showTop = boardFilter === 'all' || boardFilter === 'top_achiever';
+  const showMonthly = boardFilter === 'all' || boardFilter === 'monthly_star';
+
+  return (
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-12 space-y-8">
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
+        <div className="space-y-2 max-w-2xl">
+          <div className="flex items-center gap-2 text-xs font-bold text-[#C98A1E]">
+            <Trophy className="w-4 h-4" />
+            <span>{lang === 'ar' ? 'تكريم المتميزين والمبدعين' : 'Student Excellence & Recognition'}</span>
+          </div>
+          <h1 className="text-3xl sm:text-4xl font-extrabold">
+            {lang === 'ar' ? 'لوحة شرف أكاديمية نور وبيان' : 'Noor & Bayan Honor Roll'}
+          </h1>
+          <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300 leading-relaxed">
+            {lang === 'ar'
+              ? 'نحتفي بأبنائنا وبناتنا الأوائل ونجوم الشهر المتميزين في حفظ القرآن الكريم، اللغة العربية، اللغات، والمناهج التعليمية بإشراف الإدارة وموافقة ولي الأمر.'
+              : 'Celebrating our Top Achievers and Monthly Stars across Quran, Arabic, world languages, and core curricula with director approval and family consent.'}
+          </p>
+        </div>
+
+        {honorRoll.length > 0 && (
+          <div className="flex flex-wrap items-center gap-4 text-xs text-slate-600 dark:text-slate-300 font-semibold">
+            <span>
+              {lang === 'ar' ? 'الأوائل:' : 'Top Achievers:'}{' '}
+              <strong className="font-mono-tabular text-[#0F213E] dark:text-white">{topAchievers.length}</strong>
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>
+              {lang === 'ar' ? 'نجوم الشهر:' : 'Monthly Stars:'}{' '}
+              <strong className="font-mono-tabular text-[#0F766E] dark:text-[#2DD4BF]">{monthlyStars.length}</strong>
+            </span>
+          </div>
+        )}
+      </div>
+
+      {honorRoll.length > 0 && topAchievers.length > 0 && monthlyStars.length > 0 && (
+        <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#EFEAD8] dark:bg-[#13284A] border border-[#E5DEC9] dark:border-[#233C63]">
+          {[
+            { id: 'all' as const, ar: 'جميع اللوحات', en: 'All Boards' },
+            { id: 'top_achiever' as const, ar: 'لوحة شرف الأوائل', en: 'Top Achievers' },
+            { id: 'monthly_star' as const, ar: 'نجوم الشهر', en: 'Monthly Stars' },
+          ].map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setBoardFilter(tab.id)}
+              className={`px-4 py-2 rounded-lg text-xs font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                boardFilter === tab.id
+                  ? 'bg-white dark:bg-[#0F213E] text-[#0F213E] dark:text-white shadow-sm'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-[#0F213E] dark:hover:text-white'
+              }`}
+            >
+              {lang === 'ar' ? tab.ar : tab.en}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {overview === null ? (
+        <LoadingState variant="cards" />
+      ) : honorRoll.length === 0 ? (
+        <Card className="p-8 sm:p-12 text-center space-y-4 bg-[#FFFDF7] dark:bg-[#0D1C36]">
+          <div className="w-14 h-14 rounded-2xl bg-[#C98A1E]/15 text-[#C98A1E] flex items-center justify-center mx-auto">
+            <Trophy className="w-7 h-7" />
+          </div>
+          <div className="space-y-1.5 max-w-lg mx-auto">
+            <h2 className="text-xl font-extrabold">
+              {lang === 'ar' ? 'لوحة الشرف قيد التحديث حالياً' : 'Honor Roll Coming Soon'}
+            </h2>
+            <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+              {lang === 'ar'
+                ? 'سيظهر الطلاب المكرمون هنا فور إضافتهم من إدارة الأكاديمية مع تفعيل موافقة الظهور من الملف الشخصي للطالب أو ولي الأمر.'
+                : 'Honored students appear here automatically once featured by the academy director and consented in the student profile.'}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+            <PrimaryButton onClick={() => onNavigate('/apply')}>{dict[lang].navApply}</PrimaryButton>
+            <SecondaryButton onClick={() => onNavigate('/courses')}>{dict[lang].navCourses}</SecondaryButton>
+          </div>
+        </Card>
+      ) : (
+        <div className="space-y-8">
+          {showTop && topAchievers.length > 0 && (
+            <Card className="p-6 sm:p-8 bg-[#FFFDF7] dark:bg-[#0D1C36] border border-[#C98A1E]/40 space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <Trophy className="w-6 h-6 text-[#C98A1E]" />
+                  <h2 className="text-xl sm:text-2xl font-extrabold">
+                    {lang === 'ar' ? 'لوحة شرف الأوائل' : 'Top Achievers Honor Roll'}
+                  </h2>
+                </div>
+                <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                  {lang === 'ar' ? 'تكريم معتمد من الإدارة' : 'Director Certified'}
+                </span>
+              </div>
+
+              <div className="space-y-3">
+                {topAchievers.map((entry) => (
+                  <div
+                    key={entry.id}
+                    className="p-4 rounded-2xl bg-white dark:bg-[#0F213E] border border-[#E5DEC9] dark:border-[#233C63] flex flex-wrap items-center justify-between gap-4"
+                  >
+                    <div className="flex items-center gap-3.5">
+                      <span className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#C98A1E] to-[#E5A93B] text-white font-mono-tabular font-extrabold text-sm flex items-center justify-center shrink-0">
+                        {entry.rank_order}
+                      </span>
+                      <span className="w-12 h-12 rounded-full overflow-hidden border-2 border-[#C98A1E] bg-[#0F766E] flex items-center justify-center shrink-0">
+                        {entry.show_photo && entry.photo_url ? (
+                          <img
+                            src={entry.photo_url}
+                            alt={entry.student_name_ar}
+                            loading="lazy"
+                            decoding="async"
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <GraduationCap className="w-6 h-6 text-[#FBBF24]" />
+                        )}
+                      </span>
+                      <div className="space-y-0.5">
+                        <div className="font-extrabold text-base text-[#0F213E] dark:text-[#F8F5EC]">
+                          {lang === 'ar' ? entry.student_name_ar : entry.student_name_en || entry.student_name_ar}
+                        </div>
+                        <div className="text-xs text-[#0F766E] dark:text-[#2DD4BF] font-semibold">
+                          {[entry.stage_label, entry.subject_label].filter(Boolean).join(' · ')}
+                        </div>
+                      </div>
+                    </div>
+
+                    {(entry.score_label || entry.badge_label) && (
+                      <div className="px-4 py-1.5 rounded-xl bg-gradient-to-r from-[#0F766E] to-[#C98A1E] text-white font-mono-tabular font-extrabold text-xs whitespace-nowrap">
+                        {entry.score_label || entry.badge_label}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </Card>
+          )}
+
+          {showMonthly && monthlyStars.length > 0 && (
+            <Card className="p-6 sm:p-8 bg-[#FFFDF7] dark:bg-[#0D1C36] border border-[#C98A1E]/40 space-y-6">
+              <div className="flex items-center justify-center gap-2.5 text-center">
+                <Star className="w-6 h-6 text-[#C98A1E] fill-[#C98A1E]" />
+                <h2 className="text-xl sm:text-2xl font-extrabold text-[#0F766E] dark:text-[#2DD4BF]">
+                  {monthlyStars[0]?.month_label
+                    ? lang === 'ar'
+                      ? `لوحة شرف نجوم ${monthlyStars[0].month_label}`
+                      : `Stars of ${monthlyStars[0].month_label}`
+                    : lang === 'ar'
+                    ? 'لوحة شرف نجوم الشهر'
+                    : 'Monthly Stars Honor Roll'}
+                </h2>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+                {monthlyStars.map((entry) => (
+                  <Card
+                    key={entry.id}
+                    className="p-5 bg-white dark:bg-[#0F213E] border border-[#C98A1E]/35 text-center flex flex-col items-center justify-between space-y-3"
+                  >
+                    <div className="relative">
+                      <div className="w-20 h-20 rounded-full overflow-hidden border-2 border-[#C98A1E] bg-[#0F766E] flex items-center justify-center">
+                        {entry.show_photo && entry.photo_url ? (
+                          <img
+                            src={entry.photo_url}
+                            alt={entry.student_name_ar}
+                            loading="lazy"
+                            decoding="async"
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <GraduationCap className="w-9 h-9 text-[#FBBF24]" />
+                        )}
+                      </div>
+                      <span className="absolute -bottom-1 -end-1 w-6 h-6 rounded-full bg-[#C98A1E] text-white font-mono-tabular font-extrabold text-[11px] flex items-center justify-center border-2 border-white dark:border-[#0F213E]">
+                        {entry.rank_order}
+                      </span>
+                    </div>
+
+                    <div className="space-y-1 text-xs">
+                      <h3 className="font-extrabold text-sm text-[#0F766E] dark:text-[#2DD4BF]">
+                        {lang === 'ar' ? entry.student_name_ar : entry.student_name_en || entry.student_name_ar}
+                      </h3>
+                      {entry.age ? (
+                        <div className="text-slate-500 dark:text-slate-400 tabular-nums">
+                          {lang === 'ar' ? `العمر: ${entry.age}` : `Age: ${entry.age}`}
+                        </div>
+                      ) : null}
+                      {entry.stage_label && (
+                        <div className="font-bold text-[#0F213E] dark:text-[#F8F5EC]">{entry.stage_label}</div>
+                      )}
+                      {entry.subject_label && (
+                        <div className="text-slate-600 dark:text-slate-300">
+                          {lang === 'ar' ? `التميز: ${entry.subject_label}` : `Subject: ${entry.subject_label}`}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="px-4 py-1 rounded-xl bg-[#C98A1E] text-white text-xs font-extrabold whitespace-nowrap">
+                      {entry.badge_label || entry.score_label || (lang === 'ar' ? 'امتياز' : 'Excellence')}
+                    </div>
+                  </Card>
+                ))}
+              </div>
+            </Card>
+          )}
+
+          <Card className="p-6 bg-[#F2EFE6] dark:bg-[#13284A] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="font-extrabold text-base">
+                {lang === 'ar' ? 'هل يرغب طفلك في الانضمام إلى قوائم المتفوقين؟' : 'Ready to Start Your Child’s Journey?'}
+              </div>
+              <div className="text-xs text-slate-600 dark:text-slate-300">
+                {lang === 'ar'
+                  ? 'ابدأ باختبار تحديد المستوى المجاني أو سجّل طلب الالتحاق الآن.'
+                  : 'Take our free placement test or submit an admission application today.'}
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2 shrink-0">
+              <SecondaryButton onClick={() => onNavigate('/placement')}>{dict[lang].ctaPlacement}</SecondaryButton>
+              <PrimaryButton onClick={() => onNavigate('/apply')}>{dict[lang].ctaApply}</PrimaryButton>
+            </div>
+          </Card>
+        </div>
+      )}
+    </div>
+  );
+}
+

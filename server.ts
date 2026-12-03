@@ -1764,7 +1764,7 @@ function invalidateOverviewCache(): void {
 
 app.get('/api/public/overview', asyncHandler(async (_req, res) => {
   if (overviewCache && Date.now() < overviewCache.expiresAt) {
-    res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
+    res.setHeader('Cache-Control', 'no-cache, must-revalidate');
     res.json(overviewCache.payload);
     return;
   }
@@ -1934,7 +1934,7 @@ app.get('/api/public/overview', asyncHandler(async (_req, res) => {
     })),
   };
   overviewCache = { payload, expiresAt: Date.now() + 60_000 };
-  res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
+  res.setHeader('Cache-Control', 'no-cache, must-revalidate');
   res.json(payload);
 }));
 
@@ -9908,7 +9908,7 @@ app.post('/api/admin/honor-roll', authenticate, requireRole('admin'), asyncHandl
   const priv = normalizeStudentPrivacy(rawPrivacy);
   if (!priv.honor_roll_consent) {
     res.status(403).json({
-      error: 'لا يمكن إضافة أو نشر هذا الطالب في لوحة الشرف لأن ولي الأمر أو الطالب لم يفعّل موافقة الظهور في لوحة الشرف من لوحة التحكم الخاصة به بعد.',
+      error: 'لا يمكن إضافة أو نشر هذا الطالب في لوحة الشرف لأن ولي الأمر أو الطالب لم يفعّل موافقة الظهور في لوحة الشرف من ملفه الشخصي بعد.',
       code: 'HONOR_CONSENT_REQUIRED',
     });
     return;
@@ -9964,7 +9964,7 @@ app.patch('/api/admin/honor-roll/:id', authenticate, requireRole('admin'), async
   const nextActive = parsed.data.is_active !== undefined ? parsed.data.is_active : existing.is_active;
   if (nextActive && !priv.honor_roll_consent) {
     res.status(403).json({
-      error: 'لا يمكن نشر هذا الطالب في لوحة الشرف لأن موافقة الظهور من لوحة تحكم الطالب أو ولي الأمر غير مفعّلة حالياً.',
+      error: 'لا يمكن نشر هذا الطالب في لوحة الشرف لأن موافقة الظهور من الملف الشخصي للطالب أو ولي الأمر غير مفعّلة حالياً.',
       code: 'HONOR_CONSENT_REQUIRED',
     });
     return;
@@ -11564,6 +11564,7 @@ app.get('/sitemap.xml', asyncHandler(async (_req, res) => {
     { path: '/', priority: '1.0' },
     { path: '/courses', priority: '0.9' },
     { path: '/teachers', priority: '0.8' },
+    { path: '/honor-roll', priority: '0.8' },
     { path: '/levels', priority: '0.8' },
     { path: '/placement', priority: '0.9' },
     { path: '/apply', priority: '0.9' },

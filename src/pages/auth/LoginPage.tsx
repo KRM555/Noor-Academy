@@ -181,7 +181,7 @@ export function LoginPage({
     }
     if (apiCode === 'PIN_NOT_CONFIGURED') {
       return lang === 'ar'
-        ? 'لم يتم إصدار رمز التحقق (PIN) لهذا الحساب بعد. سجّل الدخول بكلمة المرور لتعيينه من لوحة التحكم أو اطلبه من الإدارة عبر واتساب.'
+        ? 'لم يتم إصدار رمز التحقق (PIN) لهذا الحساب بعد. سجّل الدخول بكلمة المرور لتعيينه من الملف الشخصي أو اطلبه من الإدارة عبر واتساب.'
         : 'Student PIN is not configured yet. Sign in with password or contact administration via WhatsApp.';
     }
     if (

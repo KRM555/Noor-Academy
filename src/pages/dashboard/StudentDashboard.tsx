@@ -2101,8 +2101,8 @@ export function StudentDashboard({
 
         <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
           {lang === 'ar'
-            ? 'لا يظهر اسم الطالب أو صورته في لوحة الشرف العامة بالصفحة الرئيسية إلا بعد تفعيل موافقتك الصريحة هنا؛ وعند الموافقة يظهر للمدير أنك موافق ويمكنه إدراج الطالب وفق اختياراتك.'
-            : 'Your student will not be displayed on the public website Honor Roll unless you explicitly opt in here.'}
+            ? 'لا يظهر اسم الطالب أو صورته في صفحة لوحة الشرف العامة بالموقع إلا بعد تفعيل موافقتك الصريحة هنا؛ وعند الموافقة يظهر للمدير أنك موافق ويمكنه إدراج الطالب وفق اختياراتك.'
+            : 'Your student will not be displayed on the public Honor Roll page unless you explicitly opt in here.'}
         </p>
 
         <form onSubmit={handleSaveHonorPrivacy} className="space-y-3.5">
@@ -2119,8 +2119,8 @@ export function StudentDashboard({
             />
             <span>
               {lang === 'ar'
-                ? 'أوافق على ظهور الطالب في لوحة الشرف ونجوم الشهر بالصفحة الرئيسية عند تكريمه من الإدارة'
-                : 'I consent to displaying this student in the public website Honor Roll when awarded by Admin'}
+                ? 'أوافق على ظهور الطالب في صفحة لوحة الشرف ونجوم الشهر بالموقع عند تكريمه من الإدارة'
+                : 'I consent to displaying this student on the public Honor Roll page when awarded by Admin'}
             </span>
           </label>
 

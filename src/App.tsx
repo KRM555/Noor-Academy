@@ -37,6 +37,7 @@ import {
   LevelsPage,
   VerifyCertificatePage,
   GamesHubPage,
+  HonorRollPage,
   InfoStaticPage,
 } from './pages/public/PublicSubpages';
 import { LoginPage } from './pages/auth/LoginPage';
@@ -143,7 +144,8 @@ function RouterContent() {
     queryKey: queryKeys.publicOverview,
     queryFn: () => apiFetch<PublicOverview>('/api/public/overview'),
     enabled: !isDashboardRoute,
-    staleTime: 2 * 60 * 1000,
+    staleTime: 30 * 1000,
+    refetchOnMount: 'always',
   });
 
   const { data: adminSummary } = useQuery({
@@ -212,6 +214,12 @@ function RouterContent() {
         descAr: 'تعرّف على معلمي ومعلمات أكاديمية نور وبيان المتخصصين في القرآن، اللغات، المناهج الدولية، الحساب الذهني، وتنمية المهارات.',
         descEn: 'Meet our qualified teachers specialized in Quran, languages, international curricula, mental math, and skill building.',
       },
+      '/honor-roll': {
+        titleAr: 'لوحة الشرف والأوائل | أكاديمية نور وبيان',
+        titleEn: 'Honor Roll & Monthly Stars | Noor & Bayan Academy',
+        descAr: 'تكريم الطلاب الأوائل ونجوم الشهر المتميزين في أكاديمية نور وبيان في القرآن الكريم واللغة العربية واللغات والمناهج التعليمية.',
+        descEn: 'Celebrating Top Achievers and Monthly Stars at Noor & Bayan Academy across Quran, Arabic, languages, and core curricula.',
+      },
       '/levels': {
         titleAr: 'المستويات والمسارات التعليمية | أكاديمية نور وبيان',
         titleEn: 'Learning Levels & Tracks | Noor & Bayan Academy',
@@ -276,10 +284,10 @@ function RouterContent() {
 
     const meta = path.startsWith('/dashboard')
       ? {
-          titleAr: 'لوحة التحكم | أكاديمية نور وبيان',
-          titleEn: 'Academy Portal | Noor & Bayan Academy',
-          descAr: 'بوابة المتابعة الأكاديمية الخاصة بأكاديمية نور وبيان.',
-          descEn: 'Private academic portal for Noor & Bayan Academy.',
+          titleAr: 'الملف الشخصي | أكاديمية نور وبيان',
+          titleEn: 'Profile | Noor & Bayan Academy',
+          descAr: 'الملف الشخصي وبوابة المتابعة الأكاديمية الخاصة بأكاديمية نور وبيان.',
+          descEn: 'Personal profile and academic portal for Noor & Bayan Academy.',
         }
       : path.startsWith('/courses/')
       ? seoMap['/courses']
@@ -418,6 +426,7 @@ function RouterContent() {
     '/',
     '/courses',
     '/teachers',
+    '/honor-roll',
     '/games',
     '/levels',
     '/placement',
@@ -480,6 +489,10 @@ function RouterContent() {
           onSelectCourse={(id) => navigate(`/courses/${id}`)}
           onBack={() => navigate('/teachers')}
         />
+      )}
+
+      {path === '/honor-roll' && (
+        <HonorRollPage overview={overview} onNavigate={navigate} />
       )}
 
       {path === '/games' && (
