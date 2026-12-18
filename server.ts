@@ -85,6 +85,11 @@ import {
   savePollResponse,
   getSiteSettings,
   saveSiteSettings,
+  extractYouTubeVideoId,
+  listVideos,
+  saveVideoRecord,
+  deleteVideoRecord,
+  type AcademyVideoRecord,
   type LessonMetaRecord,
   type HonorRollRecord,
   type StudentPrivacyRecord,
@@ -340,8 +345,8 @@ app.use((req, res, next) => {
     ? "script-src 'self' https://challenges.cloudflare.com"
     : "script-src 'self'";
   const frameSrc = turnstileEnabled
-    ? "frame-src 'self' https://challenges.cloudflare.com"
-    : "frame-src 'self'";
+    ? "frame-src 'self' https://challenges.cloudflare.com https://www.youtube-nocookie.com https://www.youtube.com"
+    : "frame-src 'self' https://www.youtube-nocookie.com https://www.youtube.com";
   res.setHeader(
     'Content-Security-Policy',
     [
@@ -349,7 +354,7 @@ app.use((req, res, next) => {
       scriptSrc,
       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
       "font-src 'self' https://fonts.gstatic.com data:",
-      "img-src 'self' data: blob: https://*.supabase.co https://*.googleusercontent.com",
+      "img-src 'self' data: blob: https://*.supabase.co https://*.googleusercontent.com https://i.ytimg.com",
       connectSrc,
       frameSrc,
       "worker-src 'self' blob:",
@@ -11595,6 +11600,130 @@ app.patch('/api/admin/site-settings', authenticate, requireRole('admin'), asyncH
   res.json({ ok: true, settings: saved });
 }));
 
+const videoCreateSchema = z.object({
+  youtube_url: z.string().trim().min(5).max(500),
+  title_ar: z.string().trim().min(2).max(200),
+  title_en: z.string().trim().max(200).optional(),
+  description_ar: z.string().trim().max(1000).optional(),
+  description_en: z.string().trim().max(1000).optional(),
+  category: z.enum(['educational', 'awareness', 'recitation', 'activities']).default('educational'),
+  duration_label: z.string().trim().max(40).optional(),
+  sort_order: z.coerce.number().int().min(1).max(999).default(1),
+  is_published: z.boolean().default(true),
+});
+
+const videoPatchSchema = videoCreateSchema.partial();
+
+app.get('/api/public/videos', asyncHandler(async (_req, res) => {
+  const sb = getSupabaseAdmin();
+  if (!sb) {
+    res.json({ items: [] });
+    return;
+  }
+  const items = await listVideos(sb, { includeUnpublished: false });
+  res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+  res.json({ items });
+}));
+
+app.get('/api/admin/videos', authenticate, requireRole('admin'), asyncHandler(async (_req, res) => {
+  const sb = requireSupabaseAdmin();
+  const items = await listVideos(sb, { includeUnpublished: true });
+  res.json({ items });
+}));
+
+app.post('/api/admin/videos', authenticate, requireRole('admin'), asyncHandler<AuthRequest>(async (req, res) => {
+  const parsed = videoCreateSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'بيانات الفيديو غير مكتملة أو غير صالحة.' });
+    return;
+  }
+  const youtubeId = extractYouTubeVideoId(parsed.data.youtube_url);
+  if (!youtubeId) {
+    res.status(400).json({ error: 'رابط يوتيوب غير صالح. يرجى لصق رابط فيديو صحيح من YouTube.' });
+    return;
+  }
+  const sb = requireSupabaseAdmin();
+  const now = new Date().toISOString();
+  const record: AcademyVideoRecord = {
+    id: `vid_${crypto.randomUUID().slice(0, 12)}`,
+    youtube_id: youtubeId,
+    youtube_url: `https://www.youtube.com/watch?v=${youtubeId}`,
+    title_ar: parsed.data.title_ar,
+    title_en: parsed.data.title_en?.trim() || parsed.data.title_ar,
+    description_ar: parsed.data.description_ar?.trim() || '',
+    description_en: parsed.data.description_en?.trim() || parsed.data.description_ar?.trim() || '',
+    category: parsed.data.category,
+    duration_label: parsed.data.duration_label?.trim() || '',
+    sort_order: parsed.data.sort_order,
+    is_published: parsed.data.is_published,
+    created_by: String(req.user!.id),
+    created_at: now,
+    updated_at: now,
+  };
+  const saved = await saveVideoRecord(sb, record);
+  await writeAuditLog(req.user!.id, req.user!.full_name, 'CREATE_VIDEO', 'video', saved.id, {
+    youtube_id: saved.youtube_id,
+    category: saved.category,
+  });
+  res.status(201).json({ ok: true, item: saved });
+}));
+
+app.patch('/api/admin/videos/:id', authenticate, requireRole('admin'), asyncHandler<AuthRequest>(async (req, res) => {
+  const parsed = videoPatchSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'بيانات التحديث غير صالحة.' });
+    return;
+  }
+  const sb = requireSupabaseAdmin();
+  const existing = (await listVideos(sb, { includeUnpublished: true })).find((v) => v.id === req.params.id);
+  if (!existing) {
+    res.status(404).json({ error: 'الفيديو غير موجود.' });
+    return;
+  }
+  let nextYoutubeId = existing.youtube_id;
+  let nextYoutubeUrl = existing.youtube_url;
+  if (parsed.data.youtube_url !== undefined) {
+    const extracted = extractYouTubeVideoId(parsed.data.youtube_url);
+    if (!extracted) {
+      res.status(400).json({ error: 'رابط يوتيوب غير صالح. يرجى لصق رابط فيديو صحيح من YouTube.' });
+      return;
+    }
+    nextYoutubeId = extracted;
+    nextYoutubeUrl = `https://www.youtube.com/watch?v=${extracted}`;
+  }
+  const updated: AcademyVideoRecord = {
+    ...existing,
+    youtube_id: nextYoutubeId,
+    youtube_url: nextYoutubeUrl,
+    title_ar: parsed.data.title_ar ?? existing.title_ar,
+    title_en: parsed.data.title_en !== undefined ? (parsed.data.title_en.trim() || parsed.data.title_ar || existing.title_ar) : existing.title_en,
+    description_ar: parsed.data.description_ar !== undefined ? parsed.data.description_ar.trim() : existing.description_ar,
+    description_en: parsed.data.description_en !== undefined ? (parsed.data.description_en.trim() || existing.description_ar) : existing.description_en,
+    category: parsed.data.category ?? existing.category,
+    duration_label: parsed.data.duration_label !== undefined ? parsed.data.duration_label.trim() : existing.duration_label,
+    sort_order: parsed.data.sort_order ?? existing.sort_order,
+    is_published: parsed.data.is_published ?? existing.is_published,
+    updated_at: new Date().toISOString(),
+  };
+  const saved = await saveVideoRecord(sb, updated);
+  await writeAuditLog(req.user!.id, req.user!.full_name, 'UPDATE_VIDEO', 'video', saved.id, {
+    youtube_id: saved.youtube_id,
+    is_published: saved.is_published,
+  });
+  res.json({ ok: true, item: saved });
+}));
+
+app.delete('/api/admin/videos/:id', authenticate, requireRole('admin'), asyncHandler<AuthRequest>(async (req, res) => {
+  const sb = requireSupabaseAdmin();
+  const removed = await deleteVideoRecord(sb, String(req.params.id || ''));
+  if (!removed) {
+    res.status(404).json({ error: 'الفيديو غير موجود.' });
+    return;
+  }
+  await writeAuditLog(req.user!.id, req.user!.full_name, 'DELETE_VIDEO', 'video', String(req.params.id), {});
+  res.json({ ok: true });
+}));
+
 app.get('/api/admin/supabase-schema', authenticate, requireRole('admin'), (_req, res) => {
   const sql = fs.readFileSync(path.resolve(process.cwd(), 'supabase_schema.sql'), 'utf8');
   res.json({ sql });
@@ -11701,6 +11830,7 @@ app.get('/sitemap.xml', asyncHandler(async (_req, res) => {
     { path: '/courses', priority: '0.9' },
     { path: '/teachers', priority: '0.8' },
     { path: '/honor-roll', priority: '0.8' },
+    { path: '/videos', priority: '0.8' },
     { path: '/community', priority: '0.8' },
     { path: '/levels', priority: '0.8' },
     { path: '/placement', priority: '0.9' },

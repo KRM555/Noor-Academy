@@ -27,6 +27,7 @@ export function PublicLayout({ currentPath, onNavigate, children }: PublicLayout
     { path: '/courses', label: t.navCourses },
     { path: '/teachers', label: t.navTeachers },
     { path: '/honor-roll', label: t.navHonorRoll },
+    { path: '/videos', label: t.navVideosShort },
     { path: '/games', label: t.navGames },
     { path: '/community', label: t.navCommunity },
     { path: '/parents', label: t.navParents },
@@ -44,7 +45,7 @@ export function PublicLayout({ currentPath, onNavigate, children }: PublicLayout
     <div className="min-h-screen flex flex-col bg-[#FAF8F3] dark:bg-[#091529] text-[#0F213E] dark:text-[#F8F5EC]">
       {/* Clean 3-Zone Top Bar */}
       <header className="sticky top-0 z-40 border-b border-[#E5DEC9] dark:border-[#233C63] bg-[#FAF8F3]/95 dark:bg-[#091529]/95 backdrop-blur-sm">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3 lg:gap-5">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-2 lg:gap-4">
           {/* Zone 1: Brand Wordmark */}
           <button
             onClick={() => go('/')}
@@ -55,7 +56,7 @@ export function PublicLayout({ currentPath, onNavigate, children }: PublicLayout
           </button>
 
           {/* Zone 2: Concise Single-Line Nav Links */}
-          <nav className="hidden lg:flex items-center gap-2.5 xl:gap-4 text-xs xl:text-[13px] font-semibold text-slate-700 dark:text-slate-200">
+          <nav className="hidden lg:flex items-center gap-2 xl:gap-3.5 text-xs xl:text-[13px] font-semibold text-slate-700 dark:text-slate-200">
             {navItems.map((item) => {
               const active = currentPath === item.path;
               return (
@@ -197,6 +198,7 @@ export function PublicLayout({ currentPath, onNavigate, children }: PublicLayout
               {lang === 'ar' ? 'الأكاديمية' : 'Academy'}
             </h4>
             <ul className="space-y-1.5">
+              <li><button onClick={() => go('/videos')} className="hover:text-[#C98A1E] cursor-pointer">{t.navVideos}</button></li>
               <li><button onClick={() => go('/honor-roll')} className="hover:text-[#C98A1E] cursor-pointer">{t.navHonorRoll}</button></li>
               <li><button onClick={() => go('/community')} className="hover:text-[#C98A1E] cursor-pointer">{t.navCommunity}</button></li>
               <li><button onClick={() => go('/how-it-works')} className="hover:text-[#C98A1E] cursor-pointer">{lang === 'ar' ? 'كيف نعمل بالتفصيل' : 'How It Works'}</button></li>

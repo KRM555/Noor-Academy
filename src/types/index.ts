@@ -240,3 +240,20 @@ export interface PlacementTestAdminConfig {
   updated_at: string;
 }
 
+export type VideoCategory = 'educational' | 'awareness' | 'recitation' | 'activities';
+
+export interface AcademyVideoItem {
+  id: string;
+  youtube_id: string;
+  youtube_url: string;
+  title_ar: string;
+  title_en: string;
+  description_ar: string;
+  description_en: string;
+  category: VideoCategory;
+  duration_label: string;
+  sort_order: number;
+  is_published: boolean;
+  created_at: string;
+  updated_at: string;
+}

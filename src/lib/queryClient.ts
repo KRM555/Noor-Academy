@@ -46,4 +46,7 @@ export const queryKeys = {
   myCommunity: (userId?: string | number) => ['my', 'community', userId ?? 'anon'] as const,
   adminCommunity: ['admin', 'community'] as const,
   adminPlacementTest: ['admin', 'placement-test'] as const,
+  publicVideos: ['public', 'videos'] as const,
+  adminVideos: ['admin', 'videos'] as const,
 };
+

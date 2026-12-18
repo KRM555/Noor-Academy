@@ -157,6 +157,25 @@ export const DEFAULT_SITE_SETTINGS: SiteSettingsRecord = {
   updated_at: '',
 };
 
+export type VideoCategoryRecord = 'educational' | 'awareness' | 'recitation' | 'activities';
+
+export interface AcademyVideoRecord {
+  id: string;
+  youtube_id: string;
+  youtube_url: string;
+  title_ar: string;
+  title_en: string;
+  description_ar: string;
+  description_en: string;
+  category: VideoCategoryRecord;
+  duration_label: string;
+  sort_order: number;
+  is_published: boolean;
+  created_by?: string;
+  created_at: string;
+  updated_at: string;
+}
+
 export const COURSE_COVERS_BUCKET = 'course-covers';
 export const STUDENT_PHOTOS_BUCKET = 'student-photos';
 
@@ -176,6 +195,7 @@ let studentPrivacyMetasCache: { value: Map<number, StudentPrivacyRecord>; expire
 let studentCodeAuthsCache: { value: Map<number, StudentCodeAuthRecord>; expiresAt: number } | null = null;
 let honorRollCache: { value: HonorRollRecord[]; expiresAt: number } | null = null;
 let siteSettingsCache: { value: SiteSettingsRecord; expiresAt: number } | null = null;
+let videosCache: { value: AcademyVideoRecord[]; expiresAt: number } | null = null;
 const singleCourseMetaCache = new Map<number, { value: CourseMetaRecord | null; expiresAt: number }>();
 const singleLessonMetaCache = new Map<number, { value: LessonMetaRecord | null; expiresAt: number }>();
 const singleStudentPhotoMetaCache = new Map<number, { value: StudentPhotoMetaRecord | null; expiresAt: number }>();
@@ -1004,3 +1024,119 @@ export async function saveSiteSettings(sb: SupabaseClient, record: SiteSettingsR
   siteSettingsCache = { value: normalized, expiresAt: Date.now() + VAULT_CACHE_TTL_MS };
   return normalized;
 }
+
+const YOUTUBE_ID_REGEX = /^[A-Za-z0-9_-]{11}$/;
+const ALLOWED_YOUTUBE_HOSTS = new Set([
+  'youtube.com',
+  'www.youtube.com',
+  'm.youtube.com',
+  'music.youtube.com',
+  'youtu.be',
+  'www.youtu.be',
+  'youtube-nocookie.com',
+  'www.youtube-nocookie.com',
+]);
+
+export function extractYouTubeVideoId(rawInput: string): string | null {
+  const trimmed = String(rawInput || '').trim();
+  if (!trimmed) return null;
+  if (YOUTUBE_ID_REGEX.test(trimmed)) return trimmed;
+
+  const candidateUrl = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const parsed = new URL(candidateUrl);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    const host = parsed.hostname.toLowerCase();
+    if (!ALLOWED_YOUTUBE_HOSTS.has(host)) return null;
+
+    if (host === 'youtu.be' || host === 'www.youtu.be') {
+      const seg = parsed.pathname.split('/').filter(Boolean)[0] || '';
+      return YOUTUBE_ID_REGEX.test(seg) ? seg : null;
+    }
+
+    const vParam = parsed.searchParams.get('v')?.trim() || '';
+    if (YOUTUBE_ID_REGEX.test(vParam)) return vParam;
+
+    const parts = parsed.pathname.split('/').filter(Boolean);
+    if (parts.length >= 2 && ['embed', 'shorts', 'live', 'v'].includes(parts[0])) {
+      const seg = parts[1];
+      return YOUTUBE_ID_REGEX.test(seg) ? seg : null;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function normalizeVideoCategory(val: unknown): VideoCategoryRecord {
+  if (val === 'educational' || val === 'awareness' || val === 'recitation' || val === 'activities') {
+    return val;
+  }
+  return 'educational';
+}
+
+function normalizeVideoList(raw: unknown): AcademyVideoRecord[] {
+  if (!Array.isArray(raw)) return [];
+  const items: AcademyVideoRecord[] = [];
+  for (const row of raw) {
+    if (!row || typeof row !== 'object') continue;
+    const r = row as Record<string, unknown>;
+    const youtubeId = extractYouTubeVideoId(String(r.youtube_id || r.youtube_url || ''));
+    if (!youtubeId || typeof r.id !== 'string' || !r.id.trim()) continue;
+    items.push({
+      id: r.id.trim(),
+      youtube_id: youtubeId,
+      youtube_url: typeof r.youtube_url === 'string' && r.youtube_url.trim()
+        ? r.youtube_url.trim()
+        : `https://www.youtube.com/watch?v=${youtubeId}`,
+      title_ar: String(r.title_ar || '').trim(),
+      title_en: String(r.title_en || r.title_ar || '').trim(),
+      description_ar: String(r.description_ar || '').trim(),
+      description_en: String(r.description_en || r.description_ar || '').trim(),
+      category: normalizeVideoCategory(r.category),
+      duration_label: String(r.duration_label || '').trim(),
+      sort_order: Number.isFinite(Number(r.sort_order)) ? Number(r.sort_order) : 1,
+      is_published: r.is_published !== false,
+      created_by: typeof r.created_by === 'string' ? r.created_by : undefined,
+      created_at: typeof r.created_at === 'string' ? r.created_at : new Date().toISOString(),
+      updated_at: typeof r.updated_at === 'string' ? r.updated_at : new Date().toISOString(),
+    });
+  }
+  return items.sort((a, b) => a.sort_order - b.sort_order || b.created_at.localeCompare(a.created_at));
+}
+
+export async function listVideos(
+  sb: SupabaseClient,
+  options: { includeUnpublished?: boolean } = {}
+): Promise<AcademyVideoRecord[]> {
+  let all: AcademyVideoRecord[];
+  if (videosCache && Date.now() < videosCache.expiresAt) {
+    all = videosCache.value;
+  } else {
+    const raw = await readJsonFromVault<AcademyVideoRecord[]>(sb, 'videos/library.json');
+    all = normalizeVideoList(raw);
+    videosCache = { value: all, expiresAt: Date.now() + VAULT_CACHE_TTL_MS };
+  }
+  if (options.includeUnpublished) return all;
+  return all.filter((v) => v.is_published);
+}
+
+export async function saveVideoRecord(sb: SupabaseClient, record: AcademyVideoRecord): Promise<AcademyVideoRecord> {
+  const existing = await listVideos(sb, { includeUnpublished: true });
+  const next = existing.filter((item) => item.id !== record.id);
+  next.push(record);
+  const normalized = normalizeVideoList(next);
+  await writeJsonToVault(sb, 'videos/library.json', normalized);
+  videosCache = { value: normalized, expiresAt: Date.now() + VAULT_CACHE_TTL_MS };
+  return normalized.find((item) => item.id === record.id) || record;
+}
+
+export async function deleteVideoRecord(sb: SupabaseClient, id: string): Promise<boolean> {
+  const existing = await listVideos(sb, { includeUnpublished: true });
+  const filtered = existing.filter((item) => item.id !== id);
+  if (filtered.length === existing.length) return false;
+  await writeJsonToVault(sb, 'videos/library.json', filtered);
+  videosCache = { value: filtered, expiresAt: Date.now() + VAULT_CACHE_TTL_MS };
+  return true;
+}
+

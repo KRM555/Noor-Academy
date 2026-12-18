@@ -15,6 +15,7 @@ import {
   GraduationCap,
   Trophy,
   Phone,
+  Film,
 } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import { dict } from '../../i18n/translations';
@@ -150,6 +151,14 @@ export function HomePage({
       title_en: 'Honor Roll',
       desc_ar: 'تكريم الطلاب المتميزين وأوائل المسارات ونجوم كل شهر.',
       desc_en: 'Celebrating top achievers and monthly student stars.',
+    },
+    {
+      path: '/videos',
+      icon: Film,
+      title_ar: 'فيديوهات تعليمية وتوعية',
+      title_en: 'Educational & Awareness Videos',
+      desc_ar: 'شروحات تعليمية ونصائح توعوية وتلاوات تُعرض مباشرة داخل الموقع.',
+      desc_en: 'Curated lessons, parenting tips, and recitations playing right here.',
     },
     {
       path: '/games',
@@ -365,7 +374,7 @@ export function HomePage({
             </p>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {directoryCards.map((item, idx) => {
               const Icon = item.icon;
               return (

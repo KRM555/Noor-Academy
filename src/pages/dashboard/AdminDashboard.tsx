@@ -48,6 +48,16 @@ import {
   User,
   ShieldCheck,
   SlidersHorizontal,
+  Info,
+  Film,
+  Gamepad2,
+  Award,
+  Wallet,
+  Scale,
+  History,
+  Megaphone,
+  GraduationCap,
+  ArrowLeft,
 } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import { ApiError, apiFetch } from '../../lib/api';
@@ -69,6 +79,7 @@ import { PhoneInputWithCode } from '../../components/ui/PhoneInputWithCode';
 import { ChangePasswordCard } from '../../components/dashboard/ChangePasswordCard';
 import { ExamCenter, type ManagedExamItem } from '../../components/dashboard/ExamCenter';
 import { PlacementTestEditor } from '../../components/dashboard/PlacementTestEditor';
+import { AdminVideosManager } from '../../components/dashboard/AdminVideosManager';
 import {
   AdminListSearchHeader,
   AdminListPagination,
@@ -508,11 +519,79 @@ const AUDIT_ACTION_OPTIONS = [
 
 const ADMIN_PAGE_LIMIT = 25;
 
+function AdminSubTabsBar({
+  tabs,
+  active,
+  onChange,
+  lang,
+}: {
+  tabs: Array<{ id: string; label_ar: string; label_en: string; icon?: React.ComponentType<{ className?: string }> }>;
+  active: string;
+  onChange: (id: string) => void;
+  lang: 'ar' | 'en';
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-2 p-1.5 rounded-2xl bg-[#F2EFE6] dark:bg-[#0D1C36] border border-[#E5DEC9] dark:border-[#233C63]">
+      {tabs.map((tab) => {
+        const Icon = tab.icon;
+        const isSelected = active === tab.id;
+        return (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => onChange(tab.id)}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              isSelected
+                ? 'bg-[#0F213E] text-white dark:bg-[#C98A1E]'
+                : 'text-slate-700 dark:text-slate-200 hover:bg-white/75 dark:hover:bg-[#162C4E]'
+            }`}
+          >
+            {Icon && <Icon className="w-3.5 h-3.5 shrink-0" />}
+            <span>{lang === 'ar' ? tab.label_ar : tab.label_en}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function AdminGuideBanner({
+  titleAr,
+  titleEn,
+  descAr,
+  descEn,
+  lang,
+}: {
+  titleAr: string;
+  titleEn: string;
+  descAr: string;
+  descEn: string;
+  lang: 'ar' | 'en';
+}) {
+  return (
+    <div className="rounded-2xl border border-[#0F766E]/25 bg-[#0F766E]/[0.06] dark:bg-[#0F766E]/10 px-4 py-3 flex items-start gap-3">
+      <Info className="w-4 h-4 text-[#0F766E] dark:text-[#2DD4BF] shrink-0 mt-0.5" />
+      <div className="space-y-0.5 text-xs leading-relaxed">
+        <div className="font-extrabold text-[#0F213E] dark:text-[#F8F5EC]">
+          {lang === 'ar' ? titleAr : titleEn}
+        </div>
+        <p className="text-slate-600 dark:text-slate-300">
+          {lang === 'ar' ? descAr : descEn}
+        </p>
+      </div>
+    </div>
+  );
+}
+
 export function AdminDashboard({
   activeTab,
+  requestedSubTab,
+  onNavigateSection,
   onLaunchGame,
 }: {
   activeTab: string;
+  requestedSubTab?: string;
+  onNavigateSection?: (tabId: string, subTabId?: string) => void;
   onLaunchGame: (slug: string) => void;
 }) {
   const { lang, toast, user } = useApp();
@@ -766,7 +845,43 @@ export function AdminDashboard({
   const [reauthSubmitting, setReauthSubmitting] = useState(false);
   const [reauthError, setReauthError] = useState<string | null>(null);
 
-  const [examSectionTab, setExamSectionTab] = useState<'center' | 'placement'>('center');
+  const [studentsSubTab, setStudentsSubTab] = useState<'students' | 'honors'>('students');
+  const [teachersSubTab, setTeachersSubTab] = useState<'teachers' | 'payroll'>('teachers');
+  const [coursesSubTab, setCoursesSubTab] = useState<'courses' | 'videos' | 'games'>('courses');
+  const [examsSubTab, setExamsSubTab] = useState<'center' | 'placement' | 'certificates'>('center');
+  const [announcementsSubTab, setAnnouncementsSubTab] = useState<'announcements' | 'community'>('announcements');
+  const [settingsSubTab, setSettingsSubTab] = useState<'site' | 'users' | 'legal' | 'audit' | 'infra'>('site');
+
+  useEffect(() => {
+    if (activeTab === 'students') {
+      setStudentsSubTab(requestedSubTab === 'honors' ? 'honors' : 'students');
+    } else if (activeTab === 'teachers') {
+      setTeachersSubTab(requestedSubTab === 'payroll' ? 'payroll' : 'teachers');
+    } else if (activeTab === 'courses') {
+      if (requestedSubTab === 'videos') setCoursesSubTab('videos');
+      else if (requestedSubTab === 'games') setCoursesSubTab('games');
+      else setCoursesSubTab('courses');
+    } else if (activeTab === 'exams') {
+      if (requestedSubTab === 'placement') setExamsSubTab('placement');
+      else if (requestedSubTab === 'certificates') setExamsSubTab('certificates');
+      else setExamsSubTab('center');
+    } else if (activeTab === 'announcements') {
+      setAnnouncementsSubTab(requestedSubTab === 'community' ? 'community' : 'announcements');
+    } else if (activeTab === 'settings') {
+      if (
+        requestedSubTab === 'users' ||
+        requestedSubTab === 'legal' ||
+        requestedSubTab === 'audit' ||
+        requestedSubTab === 'infra' ||
+        requestedSubTab === 'site'
+      ) {
+        setSettingsSubTab(requestedSubTab);
+      } else {
+        setSettingsSubTab('site');
+      }
+    }
+  }, [activeTab, requestedSubTab]);
+
   const [adminReplyText, setAdminReplyText] = useState<Record<string, string>>({});
   const [sugEditState, setSugEditState] = useState<Record<string, { status: SuggestionStatus; admin_reply: string }>>({});
   const [siteStatsDraft, setSiteStatsDraft] = useState<PublicStatsConfig>({
@@ -880,34 +995,34 @@ export function AdminDashboard({
     page: studentPage,
     limit: ADMIN_PAGE_LIMIT,
     q: debouncedStudentSearch,
-    enabled: activeTab === 'students',
+    enabled: activeTab === 'students' && studentsSubTab === 'students',
   });
 
   const enrollmentsList = useAdminList<AdminEnrollmentItem>('enrollments', {
     page: enrollmentPage,
     limit: ADMIN_PAGE_LIMIT,
     q: debouncedEnrollmentSearch,
-    enabled: activeTab === 'students',
+    enabled: activeTab === 'students' && studentsSubTab === 'students',
   });
 
   const teachersList = useAdminList<AdminTeacherItem>('teachers', {
     page: teacherPage,
     limit: ADMIN_PAGE_LIMIT,
     q: debouncedTeacherSearch,
-    enabled: activeTab === 'teachers',
+    enabled: activeTab === 'teachers' && teachersSubTab === 'teachers',
   });
 
   const coursesList = useAdminList<AdminCourseCardItem>('courses', {
     page: coursePage,
     limit: ADMIN_PAGE_LIMIT,
     q: debouncedCourseSearch,
-    enabled: activeTab === 'courses' && selectedCourseId === null,
+    enabled: activeTab === 'courses' && coursesSubTab === 'courses' && selectedCourseId === null,
   });
 
   const courseWorkspaceQuery = useQuery({
     queryKey: queryKeys.adminCourseWorkspace(selectedCourseId),
     queryFn: () => apiFetch<AdminCourseWorkspaceData>(`/api/admin/courses/${selectedCourseId}/workspace`),
-    enabled: activeTab === 'courses' && selectedCourseId !== null,
+    enabled: activeTab === 'courses' && coursesSubTab === 'courses' && selectedCourseId !== null,
   });
 
   const admissionsList = useAdminList<AdminAdmissionItem>('admissions', {
@@ -930,28 +1045,28 @@ export function AdminDashboard({
     page: announcementPage,
     limit: ADMIN_PAGE_LIMIT,
     q: debouncedAnnouncementSearch,
-    enabled: activeTab === 'announcements',
+    enabled: activeTab === 'announcements' && announcementsSubTab === 'announcements',
   });
 
   const examsList = useAdminList<ManagedExamItem>('exams', {
     page: examPage,
     limit: ADMIN_PAGE_LIMIT,
     q: debouncedExamSearch,
-    enabled: activeTab === 'exams' && examSectionTab === 'center',
+    enabled: activeTab === 'exams' && examsSubTab === 'center',
   });
 
   const certificatesList = useAdminList<AdminCertificateItem>('certificates', {
     page: certificatePage,
     limit: ADMIN_PAGE_LIMIT,
     q: debouncedCertificateSearch,
-    enabled: activeTab === 'certificates',
+    enabled: activeTab === 'exams' && examsSubTab === 'certificates',
   });
 
   const payrollList = useAdminList<AdminPayrollItem>('payroll', {
     page: payrollPage,
     limit: ADMIN_PAGE_LIMIT,
     q: debouncedPayrollSearch,
-    enabled: activeTab === 'payroll',
+    enabled: activeTab === 'teachers' && teachersSubTab === 'payroll',
   });
 
   const auditLogsList = useAdminList<AdminAuditLogItem>('audit-logs', {
@@ -959,14 +1074,14 @@ export function AdminDashboard({
     limit: ADMIN_PAGE_LIMIT,
     q: debouncedAuditSearch,
     action: auditActionFilter,
-    enabled: activeTab === 'audit',
+    enabled: activeTab === 'settings' && settingsSubTab === 'audit',
   });
 
   const profilesList = useAdminList<AdminProfileItem>('profiles', {
     page: profilePage,
     limit: ADMIN_PAGE_LIMIT,
     q: debouncedProfileSearch,
-    enabled: activeTab === 'settings',
+    enabled: activeTab === 'settings' && settingsSubTab === 'users',
   });
 
   useEffect(() => {
@@ -1024,13 +1139,13 @@ export function AdminDashboard({
         schemaApplied?: boolean;
         connectionError?: string | null;
       }>('/api/admin/launch-status'),
-    enabled: activeTab === 'settings',
+    enabled: activeTab === 'settings' && settingsSubTab === 'infra',
   });
 
   const { data: schemaData } = useQuery({
     queryKey: queryKeys.adminSchema,
     queryFn: () => apiFetch<{ sql: string }>('/api/admin/supabase-schema'),
-    enabled: activeTab === 'settings',
+    enabled: activeTab === 'settings' && settingsSubTab === 'infra',
     staleTime: Infinity,
   });
   const schemaSql = schemaData?.sql || '';
@@ -1038,7 +1153,7 @@ export function AdminDashboard({
   const siteSettingsQuery = useQuery({
     queryKey: queryKeys.adminSiteSettings,
     queryFn: () => apiFetch<{ settings: PublicStatsConfig }>('/api/admin/site-settings'),
-    enabled: activeTab === 'settings',
+    enabled: activeTab === 'settings' && settingsSubTab === 'site',
   });
 
   useEffect(() => {
@@ -1056,13 +1171,13 @@ export function AdminDashboard({
   const { data: communityData } = useQuery({
     queryKey: queryKeys.adminCommunity,
     queryFn: () => apiFetch<{ comments: CommunityComment[]; suggestions: AcademySuggestion[] }>('/api/admin/community'),
-    enabled: activeTab === 'community',
+    enabled: activeTab === 'announcements' && announcementsSubTab === 'community',
   });
 
   const honorRollQuery = useQuery({
     queryKey: queryKeys.adminHonorRoll,
     queryFn: () => apiFetch<{ items: AdminHonorRollItem[]; studentOptions: HonorStudentOption[] }>('/api/admin/honor-roll'),
-    enabled: activeTab === 'honors',
+    enabled: activeTab === 'students' && studentsSubTab === 'honors',
   });
 
   const loadData = useCallback(() => {
@@ -1071,16 +1186,16 @@ export function AdminDashboard({
       case 'students':
         void qc.invalidateQueries({ queryKey: queryKeys.adminList('students') });
         void qc.invalidateQueries({ queryKey: queryKeys.adminList('enrollments') });
-        void qc.invalidateQueries({ queryKey: queryKeys.adminHonorRoll, refetchType: 'none' });
-        break;
-      case 'honors':
         void qc.invalidateQueries({ queryKey: queryKeys.adminHonorRoll });
         break;
       case 'teachers':
         void qc.invalidateQueries({ queryKey: queryKeys.adminList('teachers') });
+        void qc.invalidateQueries({ queryKey: queryKeys.adminList('payroll') });
         break;
       case 'courses':
-        if (selectedCourseId !== null) {
+        if (coursesSubTab === 'videos') {
+          void qc.invalidateQueries({ queryKey: queryKeys.adminVideos });
+        } else if (selectedCourseId !== null) {
           void qc.invalidateQueries({ queryKey: queryKeys.adminCourseWorkspace(selectedCourseId) });
           void qc.invalidateQueries({ queryKey: queryKeys.adminList('courses'), refetchType: 'none' });
           void qc.invalidateQueries({ queryKey: queryKeys.adminList('exams'), refetchType: 'none' });
@@ -1099,21 +1214,16 @@ export function AdminDashboard({
         break;
       case 'announcements':
         void qc.invalidateQueries({ queryKey: queryKeys.adminList('announcements') });
+        void qc.invalidateQueries({ queryKey: queryKeys.adminCommunity });
         break;
       case 'exams':
         void qc.invalidateQueries({ queryKey: queryKeys.adminList('exams') });
-        break;
-      case 'certificates':
         void qc.invalidateQueries({ queryKey: queryKeys.adminList('certificates') });
-        break;
-      case 'payroll':
-        void qc.invalidateQueries({ queryKey: queryKeys.adminList('payroll') });
-        break;
-      case 'audit':
-        void qc.invalidateQueries({ queryKey: queryKeys.adminList('audit-logs') });
         break;
       case 'settings':
         void qc.invalidateQueries({ queryKey: queryKeys.adminList('profiles') });
+        void qc.invalidateQueries({ queryKey: queryKeys.adminList('audit-logs') });
+        void qc.invalidateQueries({ queryKey: queryKeys.adminSiteSettings });
         void qc.invalidateQueries({ queryKey: queryKeys.adminList('students'), refetchType: 'none' });
         void qc.invalidateQueries({ queryKey: queryKeys.adminList('teachers'), refetchType: 'none' });
         break;
@@ -1121,7 +1231,7 @@ export function AdminDashboard({
         break;
     }
     void qc.invalidateQueries({ queryKey: queryKeys.publicOverview, refetchType: 'none' });
-  }, [qc, user?.id, activeTab, selectedCourseId]);
+  }, [qc, user?.id, activeTab, coursesSubTab, selectedCourseId]);
 
   const fetchLaunchStatus = useCallback(() => {
     void qc.invalidateQueries({ queryKey: queryKeys.adminLaunchStatus });
@@ -1623,6 +1733,122 @@ export function AdminDashboard({
             </ResponsiveContainer>
           </div>
         </Card>
+
+        {/* Simple Director Quick Guide for Consolidated 8 Sections */}
+        <Card className="p-6 space-y-4">
+          <div className="space-y-1">
+            <h2 className="text-lg font-extrabold flex items-center gap-2">
+              <Info className="w-5 h-5 text-[#C98A1E]" />
+              <span>{lang === 'ar' ? 'دليل المدير السريع — شرح أقسام الإدارة' : 'Quick Director Guide'}</span>
+            </h2>
+            <p className="text-xs text-slate-600 dark:text-slate-300">
+              {lang === 'ar'
+                ? 'تم ترتيب لوحة الإدارة في ثمانية أقسام واضحة تجمع المهام المتشابهة معاً لسهولة الوصول والمتابعة.'
+                : 'Administration tools are organized into 8 streamlined sections for quick navigation.'}
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {[
+              {
+                tab: 'admissions',
+                sub: undefined,
+                icon: UserPlus,
+                titleAr: 'طلبات التقديم',
+                titleEn: 'Admissions',
+                descAr: 'قبول أو رفض طلبات انضمام الطلاب وأولياء الأمور وتفعيل حساباتهم تلقائياً.',
+                descEn: 'Approve or reject new student and guardian requests.',
+              },
+              {
+                tab: 'students',
+                sub: 'students',
+                icon: Users,
+                titleAr: 'الطلاب ولوحة الشرف',
+                titleEn: 'Students & Honor Roll',
+                descAr: 'إدارة ملفات الطلاب، رموز الدخول السريع، ولوحة شرف الأوائل ونجوم الشهر.',
+                descEn: 'Manage student profiles, PINs, enrollments, and Honor Roll.',
+              },
+              {
+                tab: 'teachers',
+                sub: 'teachers',
+                icon: GraduationCap,
+                titleAr: 'المعلمون والرواتب',
+                titleEn: 'Teachers & Payroll',
+                descAr: 'إضافة وتعديل هيئة التدريس، وإصدار واعتماد كشوف الرواتب الشهرية.',
+                descEn: 'Manage teachers directory and monthly payroll sheets.',
+              },
+              {
+                tab: 'courses',
+                sub: 'courses',
+                icon: BookOpen,
+                titleAr: 'الكورسات والفيديو والألعاب',
+                titleEn: 'Courses, Videos & Games',
+                descAr: 'إدارة الحلقات والدروس، مكتبة الفيديوهات التعليمية والتوعوية، والألعاب.',
+                descEn: 'Manage courses, YouTube video library, and educational games.',
+              },
+              {
+                tab: 'courses',
+                sub: 'videos',
+                icon: Film,
+                titleAr: 'فيديوهات تعليمية وتوعية',
+                titleEn: 'Educational Videos',
+                descAr: 'إضافة روابط يوتيوب لتعمل مباشرة داخل الموقع دون تحميل ثقيل.',
+                descEn: 'Add academy YouTube videos for lightweight in-site playback.',
+              },
+              {
+                tab: 'exams',
+                sub: 'center',
+                icon: ClipboardCheck,
+                titleAr: 'الامتحانات والشهادات',
+                titleEn: 'Exams & Certificates',
+                descAr: 'إدارة الامتحانات، أسئلة اختبار تحديد المستوى، وإصدار الشهادات المعتمدة.',
+                descEn: 'Manage exams, placement test questions, and certificates.',
+              },
+              {
+                tab: 'announcements',
+                sub: 'announcements',
+                icon: Megaphone,
+                titleAr: 'الإعلانات وآراء الأعضاء',
+                titleEn: 'Announcements & Reviews',
+                descAr: 'إرسال الإعلانات الموجهة، ومراجعة التقييمات والرد على مقترحات التطوير.',
+                descEn: 'Send targeted alerts and moderate member reviews and ideas.',
+              },
+              {
+                tab: 'settings',
+                sub: 'site',
+                icon: SlidersHorizontal,
+                titleAr: 'الإعدادات والأمان والسياسات',
+                titleEn: 'Settings & Security',
+                descAr: 'التحكم في شريط أرقام الرئيسية، حسابات المديرين، السياسات، وسجل العمليات.',
+                descEn: 'Homepage stats controls, roles, legal policies, and audit trail.',
+              },
+            ].map((item, idx) => {
+              const Icon = item.icon;
+              return (
+                <button
+                  key={`${item.tab}-${item.sub || idx}`}
+                  type="button"
+                  onClick={() => onNavigateSection?.(item.tab, item.sub)}
+                  className="text-start rounded-xl border border-[#E5DEC9] dark:border-[#233C63] bg-[#FAF8F3] dark:bg-[#091529] hover:border-[#C98A1E] p-4 flex flex-col justify-between gap-3 transition-colors cursor-pointer group"
+                >
+                  <div className="space-y-2">
+                    <div className="w-8 h-8 rounded-lg bg-white dark:bg-[#0F213E] border border-[#E5DEC9] dark:border-[#233C63] flex items-center justify-center text-[#0F766E] dark:text-[#2DD4BF]">
+                      <Icon className="w-4 h-4" />
+                    </div>
+                    <div className="font-extrabold text-sm">{lang === 'ar' ? item.titleAr : item.titleEn}</div>
+                    <p className="text-[11.5px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                      {lang === 'ar' ? item.descAr : item.descEn}
+                    </p>
+                  </div>
+                  <div className="inline-flex items-center gap-1 text-[11px] font-bold text-[#C98A1E]">
+                    <span>{lang === 'ar' ? 'فتح القسم' : 'Open Section'}</span>
+                    <ArrowLeft className="w-3.5 h-3.5 rtl:rotate-0 ltr:rotate-180" />
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </Card>
       </div>
     );
   }
@@ -1646,7 +1872,251 @@ export function AdminDashboard({
     }
   };
 
-  if (activeTab === 'students') {
+  const studentsSubTabsNode = (
+    <div className="space-y-3">
+      <AdminSubTabsBar
+        tabs={[
+          { id: 'students', label_ar: 'إدارة الطلاب والتسجيلات', label_en: 'Students & Enrollments', icon: Users },
+          { id: 'honors', label_ar: 'لوحة الشرف والأوائل', label_en: 'Honor Roll & Stars', icon: Trophy },
+        ]}
+        active={studentsSubTab}
+        onChange={(sub) => {
+          const next = sub as 'students' | 'honors';
+          setStudentsSubTab(next);
+          onNavigateSection?.('students', next);
+        }}
+        lang={lang}
+      />
+      <AdminGuideBanner
+        titleAr={studentsSubTab === 'honors' ? 'ما هو قسم لوحة الشرف والأوائل؟' : 'ما هو قسم إدارة الطلاب والتسجيلات؟'}
+        titleEn={studentsSubTab === 'honors' ? 'About Honor Roll & Stars' : 'About Students & Enrollments'}
+        descAr={
+          studentsSubTab === 'honors'
+            ? 'هنا تختار الطلاب المتميزين لعرضهم في صفحة «لوحة الشرف» العامة ضمن لوحة الأوائل أو نجوم الشهر مع احترام موافقة ولي الأمر على الظهور والصورة.'
+            : 'هنا تضيف الطلاب الجدد أو تعدّل بياناتهم ومستوياتهم، وتُصدر رموز الدخول السريع (PIN)، وتربط كل طالب بالحلقة المناسبة له.'
+        }
+        descEn={
+          studentsSubTab === 'honors'
+            ? 'Select top achieving students and monthly stars to publish on the public Honor Roll page while respecting family consent.'
+            : 'Add students, edit profiles and levels, issue quick PINs, and manage course enrollments.'
+        }
+        lang={lang}
+      />
+    </div>
+  );
+
+  const teachersSubTabsNode = (
+    <div className="space-y-3">
+      <AdminSubTabsBar
+        tabs={[
+          { id: 'teachers', label_ar: 'هيئة التدريس', label_en: 'Teachers Directory', icon: GraduationCap },
+          { id: 'payroll', label_ar: 'الرواتب والمستحقات', label_en: 'Monthly Payroll', icon: Wallet },
+        ]}
+        active={teachersSubTab}
+        onChange={(sub) => {
+          const next = sub as 'teachers' | 'payroll';
+          setTeachersSubTab(next);
+          onNavigateSection?.('teachers', next);
+        }}
+        lang={lang}
+      />
+      <AdminGuideBanner
+        titleAr={teachersSubTab === 'payroll' ? 'ما هو قسم الرواتب والمستحقات؟' : 'ما هو قسم هيئة التدريس؟'}
+        titleEn={teachersSubTab === 'payroll' ? 'About Monthly Payroll' : 'About Teachers Directory'}
+        descAr={
+          teachersSubTab === 'payroll'
+            ? 'هنا تُصدر كشوف الرواتب الشهرية للمعلمين (الأساسي والحوافز) وتؤكد حالة الصرف؛ ويمنع النظام تكرار الراتب لنفس المعلم في الشهر نفسه.'
+            : 'هنا تضيف المعلمين والمعلمات وتحدّث تخصصاتهم ومؤهلاتهم وتتحكم في ظهورهم في صفحة المعلمين العامة.'
+        }
+        descEn={
+          teachersSubTab === 'payroll'
+            ? 'Issue monthly salary entries for teachers and track payout status without duplicates.'
+            : 'Add teachers, edit bios and specialties, and toggle public directory visibility.'
+        }
+        lang={lang}
+      />
+    </div>
+  );
+
+  const coursesSubTabsNode = (
+    <div className="space-y-3">
+      <AdminSubTabsBar
+        tabs={[
+          { id: 'courses', label_ar: 'الحلقات والكورسات', label_en: 'Courses & Lessons', icon: BookOpen },
+          { id: 'videos', label_ar: 'فيديوهات تعليمية وتوعية', label_en: 'Educational Videos', icon: Film },
+          { id: 'games', label_ar: 'الألعاب التعليمية', label_en: 'Educational Games', icon: Gamepad2 },
+        ]}
+        active={coursesSubTab}
+        onChange={(sub) => {
+          const next = sub as 'courses' | 'videos' | 'games';
+          setCoursesSubTab(next);
+          if (next !== 'courses') setSelectedCourseId(null);
+          onNavigateSection?.('courses', next);
+        }}
+        lang={lang}
+      />
+      {coursesSubTab === 'courses' && (
+        <AdminGuideBanner
+          titleAr="ما هو قسم الحلقات والكورسات؟"
+          titleEn="About Courses & Lessons"
+          descAr="هنا تنشئ الكورسات وتحدد أغلفتها ومعلميها، وتدخل لأي كورس لإضافة الدروس، روابط الحصص، ملفات PDF، والامتحانات الخاصة به."
+          descEn="Create academy courses, upload covers, assign teachers, and open any course workspace to schedule lessons and materials."
+          lang={lang}
+        />
+      )}
+      {coursesSubTab === 'videos' && (
+        <AdminGuideBanner
+          titleAr="ما هو قسم «فيديوهات تعليمية وتوعية»؟"
+          titleEn="About Educational & Awareness Videos"
+          descAr="أضف روابط فيديوهات قناتكم على يوتيوب هنا لتظهر مرتبة في صفحة «فيديوهات تعليمية وتوعية»، وتشتغل مباشرة داخل الموقع دون مغادرة الزائر."
+          descEn="Paste academy YouTube URLs to organize educational and awareness videos with direct in-site playback."
+          lang={lang}
+        />
+      )}
+      {coursesSubTab === 'games' && (
+        <AdminGuideBanner
+          titleAr="ما هو قسم الألعاب التعليمية؟"
+          titleEn="About Educational Games"
+          descAr="استعرض وجرّب الألعاب التعليمية التفاعلية المتوفرة للطلاب والزوار مثل حروف نور البيان وقصار السور والحساب الذهني."
+          descEn="Preview the interactive educational games available to students and visitors."
+          lang={lang}
+        />
+      )}
+    </div>
+  );
+
+  const examsSubTabsNode = (
+    <div className="space-y-3">
+      <AdminSubTabsBar
+        tabs={[
+          { id: 'center', label_ar: 'الامتحانات والتصحيح', label_en: 'Exams & Grading', icon: ClipboardCheck },
+          { id: 'placement', label_ar: 'اختبار تحديد المستوى', label_en: 'Placement Test CMS', icon: SlidersHorizontal },
+          { id: 'certificates', label_ar: 'الشهادات المعتمدة', label_en: 'Certificates', icon: Award },
+        ]}
+        active={examsSubTab}
+        onChange={(sub) => {
+          const next = sub as 'center' | 'placement' | 'certificates';
+          setExamsSubTab(next);
+          onNavigateSection?.('exams', next);
+        }}
+        lang={lang}
+      />
+      <AdminGuideBanner
+        titleAr={
+          examsSubTab === 'placement'
+            ? 'ما هو تعديل اختبار تحديد المستوى؟'
+            : examsSubTab === 'certificates'
+            ? 'ما هو قسم الشهادات المعتمدة؟'
+            : 'ما هو قسم الامتحانات والتصحيح؟'
+        }
+        titleEn={
+          examsSubTab === 'placement'
+            ? 'About Placement Test CMS'
+            : examsSubTab === 'certificates'
+            ? 'About Official Certificates'
+            : 'About Exams & Grading'
+        }
+        descAr={
+          examsSubTab === 'placement'
+            ? 'هنا تعدّل أسئلة اختبار تحديد المستوى المجاني الظاهر للزوار الجدد وتضبط درجات ترشيح كل مستوى.'
+            : examsSubTab === 'certificates'
+            ? 'هنا تصدر شهادات إتمام رسمية برقم تحقق فريد يمكن للأسرة تحميلها بصيغة PDF أو التحقق منها في الموقع العام.'
+            : 'هنا تنشئ امتحانات الحلقات الإلكترونية وتصحّح إجابات الطلاب التي تتطلب مراجعة يدوية.'
+        }
+        descEn={
+          examsSubTab === 'placement'
+            ? 'Edit public placement assessment questions and score thresholds.'
+            : examsSubTab === 'certificates'
+            ? 'Issue verifiable PDF certificates with unique codes or revoke invalid ones.'
+            : 'Create course exams and grade pending student submissions.'
+        }
+        lang={lang}
+      />
+    </div>
+  );
+
+  const announcementsSubTabsNode = (
+    <div className="space-y-3">
+      <AdminSubTabsBar
+        tabs={[
+          { id: 'announcements', label_ar: 'الإعلانات والتنبيهات', label_en: 'Announcements', icon: Megaphone },
+          { id: 'community', label_ar: 'التعليقات والمقترحات', label_en: 'Reviews & Suggestions', icon: MessageSquare },
+        ]}
+        active={announcementsSubTab}
+        onChange={(sub) => {
+          const next = sub as 'announcements' | 'community';
+          setAnnouncementsSubTab(next);
+          onNavigateSection?.('announcements', next);
+        }}
+        lang={lang}
+      />
+      <AdminGuideBanner
+        titleAr={announcementsSubTab === 'community' ? 'ما هو قسم التعليقات والمقترحات؟' : 'ما هو قسم الإعلانات والتنبيهات؟'}
+        titleEn={announcementsSubTab === 'community' ? 'About Member Reviews & Suggestions' : 'About Announcements'}
+        descAr={
+          announcementsSubTab === 'community'
+            ? 'هنا تراجع تقييمات النجوم الخمسة والتعليقات المنشورة في صفحة «آراء الأعضاء»، وترد عليها، وتحدّث حالة مقترحات التطوير.'
+            : 'هنا ترسل تنبيهات وإعلانات رسمية تصل لإشعارات جميع الطلاب أو لطلاب حلقة محددة أو لطلاب معينين.'
+        }
+        descEn={
+          announcementsSubTab === 'community'
+            ? 'Moderate 5-star reviews, post official replies, and update development suggestion statuses.'
+            : 'Send targeted announcements to all students, a specific course, or selected learners.'
+        }
+        lang={lang}
+      />
+    </div>
+  );
+
+  const settingsSubTabsNode = (
+    <div className="space-y-3">
+      <AdminSubTabsBar
+        tabs={[
+          { id: 'site', label_ar: 'إعدادات الصفحة الرئيسية', label_en: 'Homepage Settings', icon: SlidersHorizontal },
+          { id: 'users', label_ar: 'المديرون والأدوار وكلمة المرور', label_en: 'Users, Roles & Passwords', icon: KeyRound },
+          { id: 'legal', label_ar: 'الشروط والخصوصية', label_en: 'Terms & Privacy', icon: Scale },
+          { id: 'audit', label_ar: 'سجل العمليات', label_en: 'Audit Logs', icon: History },
+          { id: 'infra', label_ar: 'الربط التقني وقاعدة البيانات', label_en: 'Database & Launch', icon: Rocket },
+        ]}
+        active={settingsSubTab}
+        onChange={(sub) => {
+          const next = sub as 'site' | 'users' | 'legal' | 'audit' | 'infra';
+          setSettingsSubTab(next);
+          onNavigateSection?.('settings', next);
+        }}
+        lang={lang}
+      />
+      <AdminGuideBanner
+        titleAr={
+          settingsSubTab === 'site'
+            ? 'شرح إعدادات الصفحة الرئيسية'
+            : settingsSubTab === 'users'
+            ? 'شرح إدارة المستخدمين والأدوار وكلمات المرور'
+            : settingsSubTab === 'legal'
+            ? 'شرح صفحة الشروط والخصوصية والاسترجاع'
+            : settingsSubTab === 'audit'
+            ? 'شرح سجل العمليات والرقابة'
+            : 'شرح الربط التقني وقاعدة البيانات'
+        }
+        titleEn="Settings Guide"
+        descAr={
+          settingsSubTab === 'site'
+            ? 'يتحكم هذا القسم في شريط الأرقام الذي يظهر للزوار في الصفحة الرئيسية: يمكنك إخفاء الشريط كاملاً أو إظهار رقم واحد أو أكثر حسب المرحلة الحالية للأكاديمية.'
+            : settingsSubTab === 'users'
+            ? 'يمكنك من هنا إضافة مدير شريك جديد، أو تغيير صلاحية أي مستخدم، أو إعادة تعيين كلمة مرور حساب، أو تغيير كلمة مرورك الشخصية (يتطلب تأكيداً أمنياً).'
+            : settingsSubTab === 'legal'
+            ? 'عدّل نصوص الشروط والأحكام وسياسة الخصوصية والاسترجاع؛ وتُحفظ التعديلات تلقائياً فور الضغط خارج مربع الكتابة.'
+            : settingsSubTab === 'audit'
+            ? 'سجل زمني محمي يسجّل كل الإجراءات الإدارية الحساسة وتاريخها ومن نفّذها، ولا يمكن تعديله أو حذفه لضمان الشفافية.'
+            : 'يعرض هذا القسم جاهزية الربط مع خادم البيانات والمصادقة (Supabase) ويتيح للمبرمج مزامنة الحسابات أو تحميل ملف جداول قاعدة البيانات.'
+        }
+        descEn="Manage homepage stats visibility, accounts/roles, legal terms, audit trail, or database connection status."
+        lang={lang}
+      />
+    </div>
+  );
+
+  if (activeTab === 'students' && studentsSubTab === 'students') {
     const levelOptions = summaryData?.levels || [];
     const courseOptions = summaryData?.options.courses || [];
     const studentOptions = summaryData?.options.students || [];
@@ -1868,6 +2338,7 @@ export function AdminDashboard({
 
     return (
       <div className="space-y-6">
+        {studentsSubTabsNode}
         <Card className="p-6 space-y-4">
           <h2 className="text-lg font-extrabold">{lang === 'ar' ? 'إضافة طالب جديد وتسكينه' : 'Add & Classify Student'}</h2>
           <form onSubmit={createStudent} className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -2326,7 +2797,7 @@ export function AdminDashboard({
     );
   }
 
-  if (activeTab === 'teachers') {
+  if (activeTab === 'teachers' && teachersSubTab === 'teachers') {
     const unlinkedAdmins = summaryData?.options.unlinkedAdmins || [];
 
     const createTeacher = async (e: React.FormEvent) => {
@@ -2403,6 +2874,7 @@ export function AdminDashboard({
 
     return (
       <div className="space-y-6">
+        {teachersSubTabsNode}
         {unlinkedAdmins.length > 0 && (
           <Card className="p-4 sm:p-5 border-2 border-[#0F766E]/40 bg-[#0F766E]/5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="space-y-1">
@@ -2569,7 +3041,16 @@ export function AdminDashboard({
     );
   }
 
-  if (activeTab === 'courses') {
+  if (activeTab === 'courses' && coursesSubTab === 'videos') {
+    return (
+      <div className="space-y-6">
+        {coursesSubTabsNode}
+        <AdminVideosManager />
+      </div>
+    );
+  }
+
+  if (activeTab === 'courses' && coursesSubTab === 'courses') {
     const levelOptions = summaryData?.levels || [];
     const teacherOptions = summaryData?.options.teachers || [];
     const unlinkedAdminOptions = summaryData?.options.unlinkedAdmins || [];
@@ -3020,6 +3501,7 @@ export function AdminDashboard({
 
       return (
         <div className="space-y-6">
+          {coursesSubTabsNode}
           {/* Course Hub Header */}
           <Card className="p-5 sm:p-6">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -4041,6 +4523,7 @@ export function AdminDashboard({
 
     return (
       <div className="space-y-6">
+        {coursesSubTabsNode}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-xl font-extrabold">{lang === 'ar' ? `كورساتي في الأكاديمية (${courseTotal})` : `My Academy Courses (${courseTotal})`}</h2>
@@ -4281,7 +4764,7 @@ export function AdminDashboard({
     );
   }
 
-  if (activeTab === 'community') {
+  if (activeTab === 'announcements' && announcementsSubTab === 'community') {
     const adminComments = communityData?.comments || [];
     const adminSuggestions = communityData?.suggestions || [];
 
@@ -4355,7 +4838,9 @@ export function AdminDashboard({
     };
 
     return (
-      <div className="space-y-8">
+      <div className="space-y-6">
+        {announcementsSubTabsNode}
+        <div className="space-y-8">
         {/* Development Suggestions Management */}
         <div className="space-y-4">
           <div className="flex items-center gap-2">
@@ -4524,6 +5009,7 @@ export function AdminDashboard({
             </div>
           )}
         </div>
+        </div>
       </div>
     );
   }
@@ -4596,6 +5082,13 @@ export function AdminDashboard({
 
     return (
       <div className="space-y-6">
+        <AdminGuideBanner
+          titleAr="ما هو قسم طلبات التقديم؟"
+          titleEn="About Admissions & Applications"
+          descAr="هنا تصلك طلبات انضمام الطلاب الجدد وأولياء الأمور؛ يمكنك قبول الطلب ليتم إنشاء حساب الطالب وتفعيله تلقائياً أو رفضه، كما يمكنك تصدير الطلبات كملف إكسل (CSV)."
+          descEn="Review incoming student and guardian admission requests, approve to provision accounts automatically, or export CSV."
+          lang={lang}
+        />
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-xl font-extrabold">{lang === 'ar' ? 'طلبات التقديم (طلاب وأولياء أمور)' : 'Applications (Students & Guardians)'}</h2>
           <SecondaryButton
@@ -4791,7 +5284,7 @@ export function AdminDashboard({
     );
   }
 
-  if (activeTab === 'announcements') {
+  if (activeTab === 'announcements' && announcementsSubTab === 'announcements') {
     const courseOptions = summaryData?.options.courses || [];
     const studentOptions = summaryData?.options.students || [];
     const effectiveTargetCourseId = courseOptions.some((c) => String(c.id) === newAnn.target_course_id)
@@ -4822,6 +5315,7 @@ export function AdminDashboard({
 
     return (
       <div className="space-y-6">
+        {announcementsSubTabsNode}
         <Card className="p-6 space-y-4">
           <h2 className="text-lg font-extrabold">{lang === 'ar' ? 'إرسال إعلان موجه' : 'Publish Targeted Announcement'}</h2>
           <form onSubmit={createAnnouncement} className="space-y-3">
@@ -4922,7 +5416,7 @@ export function AdminDashboard({
     );
   }
 
-  if (activeTab === 'exams') {
+  if (activeTab === 'exams' && (examsSubTab === 'center' || examsSubTab === 'placement')) {
     const courseOptions = (summaryData?.options.courses || []).map((c) => ({ id: c.id, title_ar: c.label }));
     const examItems = examsList.data?.items || [];
     const examTotal = examsList.data?.total ?? 0;
@@ -4930,32 +5424,9 @@ export function AdminDashboard({
 
     return (
       <div className="space-y-6">
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setExamSectionTab('center')}
-            className={`px-4 py-2 rounded-xl text-xs font-extrabold border transition-colors cursor-pointer whitespace-nowrap ${
-              examSectionTab === 'center'
-                ? 'bg-[#0F213E] text-white border-[#0F213E] dark:bg-[#C98A1E] dark:border-[#C98A1E]'
-                : 'bg-white dark:bg-[#0F213E] border-[#E5DEC9] dark:border-[#233C63] hover:border-[#C98A1E]'
-            }`}
-          >
-            {lang === 'ar' ? 'إدارة الامتحانات والتصحيح' : 'Exams & Grading'}
-          </button>
-          <button
-            type="button"
-            onClick={() => setExamSectionTab('placement')}
-            className={`px-4 py-2 rounded-xl text-xs font-extrabold border transition-colors cursor-pointer whitespace-nowrap ${
-              examSectionTab === 'placement'
-                ? 'bg-[#0F213E] text-white border-[#0F213E] dark:bg-[#C98A1E] dark:border-[#C98A1E]'
-                : 'bg-white dark:bg-[#0F213E] border-[#E5DEC9] dark:border-[#233C63] hover:border-[#C98A1E]'
-            }`}
-          >
-            {lang === 'ar' ? 'تعديل اختبار تحديد المستوى' : 'Placement Test CMS'}
-          </button>
-        </div>
+        {examsSubTabsNode}
 
-        {examSectionTab === 'center' ? (
+        {examsSubTab === 'center' ? (
           <div className="space-y-4">
             <AdminListSearchHeader
               search={examSearch}
@@ -4987,7 +5458,7 @@ export function AdminDashboard({
     );
   }
 
-  if (activeTab === 'certificates') {
+  if (activeTab === 'exams' && examsSubTab === 'certificates') {
     const studentOptions = summaryData?.options.students || [];
     const courseOptions = summaryData?.options.courses || [];
     const effectiveCertStudentId = studentOptions.some((s) => String(s.id) === newCert.student_id)
@@ -5031,6 +5502,7 @@ export function AdminDashboard({
 
     return (
       <div className="space-y-6">
+        {examsSubTabsNode}
         <Card className="p-6 space-y-4">
           <h2 className="text-lg font-extrabold">{lang === 'ar' ? 'إصدار شهادة برقم تحقق فريد' : 'Issue Verifiable Certificate'}</h2>
           <form onSubmit={issueCert} className="grid grid-cols-1 sm:grid-cols-4 gap-3">
@@ -5129,7 +5601,7 @@ export function AdminDashboard({
     );
   }
 
-  if (activeTab === 'payroll') {
+  if (activeTab === 'teachers' && teachersSubTab === 'payroll') {
     const teacherOptions = summaryData?.options.teachers || [];
     const effectivePayTeacherId = teacherOptions.some((t) => String(t.id) === newPay.teacher_id)
       ? newPay.teacher_id
@@ -5166,6 +5638,7 @@ export function AdminDashboard({
 
     return (
       <div className="space-y-6">
+        {teachersSubTabsNode}
         <Card className="p-6 space-y-4">
           <div className="space-y-1">
             <h2 className="text-lg font-extrabold">{lang === 'ar' ? 'إصدار مرتب شهري للمعلم' : 'Issue Monthly Teacher Payroll'}</h2>
@@ -5260,11 +5733,12 @@ export function AdminDashboard({
     );
   }
 
-  if (activeTab === 'games') {
+  if (activeTab === 'courses' && coursesSubTab === 'games') {
     if (summaryLoading && !summaryData) return <LoadingState variant="dashboard" />;
     const games = summaryData?.games || [];
     return (
-      <div className="space-y-4">
+      <div className="space-y-6">
+        {coursesSubTabsNode}
         <h2 className="text-xl font-extrabold">{lang === 'ar' ? 'إدارة الألعاب التعليمية' : 'Educational Games'}</h2>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {games.map((g) => (
@@ -5281,7 +5755,7 @@ export function AdminDashboard({
     );
   }
 
-  if (activeTab === 'legal') {
+  if (activeTab === 'settings' && settingsSubTab === 'legal') {
     if (summaryLoading && !summaryData) return <LoadingState variant="dashboard" />;
     const legalDocs = summaryData?.legal || [];
     const saveDoc = async (doc: { doc_type: string; version: string; title_ar: string; title_en: string; content_ar: string; content_en: string }) => {
@@ -5296,6 +5770,7 @@ export function AdminDashboard({
 
     return (
       <div className="space-y-6">
+        {settingsSubTabsNode}
         <h2 className="text-xl font-extrabold">{lang === 'ar' ? 'الشروط والأحكام وسياسة الخصوصية' : 'Terms, Privacy & Refund Policies'}</h2>
         {legalDocs.map((doc) => (
           <Card key={doc.doc_type} className="p-6 space-y-3">
@@ -5316,7 +5791,7 @@ export function AdminDashboard({
     );
   }
 
-  if (activeTab === 'honors') {
+  if (activeTab === 'students' && studentsSubTab === 'honors') {
     const honorItems = honorRollQuery.data?.items || [];
     const studentOptions = honorRollQuery.data?.studentOptions || [];
     const effectiveHonorStudentId = studentOptions.some((s) => String(s.id) === honorForm.student_id)
@@ -5453,6 +5928,7 @@ export function AdminDashboard({
 
     return (
       <div className="space-y-6">
+        {studentsSubTabsNode}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="space-y-1">
             <h2 className="text-xl font-extrabold flex items-center gap-2">
@@ -5896,13 +6372,14 @@ export function AdminDashboard({
     );
   }
 
-  if (activeTab === 'audit') {
+  if (activeTab === 'settings' && settingsSubTab === 'audit') {
     const auditItems = auditLogsList.data?.items || [];
     const auditTotal = auditLogsList.data?.total ?? 0;
     const auditTotalPages = auditLogsList.data?.totalPages ?? 1;
 
     return (
-      <div className="space-y-4">
+      <div className="space-y-6">
+        {settingsSubTabsNode}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="space-y-1">
             <h2 className="text-xl font-extrabold">{lang === 'ar' ? 'سجل العمليات (Audit Logs)' : 'System Audit Logs'}</h2>
@@ -6073,492 +6550,532 @@ export function AdminDashboard({
 
   return (
     <div className="space-y-6">
-      <Card className="p-6 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <SlidersHorizontal className="w-5 h-5 text-[#C98A1E]" />
-              <h3 className="text-base font-extrabold">
-                {lang === 'ar' ? 'التحكم في شريط إحصائيات الصفحة الرئيسية' : 'Homepage Stats Strip Controls'}
-              </h3>
-            </div>
-            <p className="text-xs text-slate-500">
-              {lang === 'ar'
-                ? 'يمكنك إظهار أو إخفاء الشريط بالكامل أو اختيار الإحصائيات التي تناسب المرحلة الحالية للأكاديمية.'
-                : 'Show or hide the public stats strip entirely, or select individual counters to display.'}
-            </p>
-          </div>
-          <label className="inline-flex items-center gap-2.5 rounded-xl border border-[#D6CDB4] dark:border-[#294A7D] bg-[#FAF8F3] dark:bg-[#13284A] px-3.5 py-2 text-xs font-extrabold cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={siteStatsDraft.show_strip}
-              onChange={(e) => setSiteStatsDraft((prev) => ({ ...prev, show_strip: e.target.checked }))}
-              className="w-4 h-4 accent-[#0F766E]"
-            />
-            <span>{lang === 'ar' ? 'إظهار الشريط في الرئيسية' : 'Show Strip on Homepage'}</span>
-          </label>
-        </div>
+      {settingsSubTabsNode}
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          {[
-            { key: 'show_students' as const, labelAr: 'عدد الطلاب', labelEn: 'Active Students Count' },
-            { key: 'show_teachers' as const, labelAr: 'عدد المعلمين', labelEn: 'Certified Teachers Count' },
-            { key: 'show_courses' as const, labelAr: 'عدد الحلقات والدورات', labelEn: 'Courses Count' },
-            { key: 'show_lessons' as const, labelAr: 'عدد الحصص المجدولة', labelEn: 'Scheduled Lessons Count' },
-          ].map((item) => {
-            const enabled = siteStatsDraft[item.key];
-            return (
-              <label
-                key={item.key}
-                className={`flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-bold cursor-pointer transition-colors ${
-                  !siteStatsDraft.show_strip
-                    ? 'opacity-50 border-[#E5DEC9] dark:border-[#233C63] bg-[#FAF8F3] dark:bg-[#091529]'
-                    : enabled
-                    ? 'border-[#0F766E] bg-[#0F766E]/10 text-[#0F213E] dark:text-[#F8F5EC]'
-                    : 'border-[#E5DEC9] dark:border-[#233C63] bg-[#FAF8F3] dark:bg-[#13284A] text-slate-600 dark:text-slate-300'
-                }`}
-              >
-                <span>{lang === 'ar' ? item.labelAr : item.labelEn}</span>
-                <input
-                  type="checkbox"
-                  disabled={!siteStatsDraft.show_strip}
-                  checked={enabled}
-                  onChange={(e) => setSiteStatsDraft((prev) => ({ ...prev, [item.key]: e.target.checked }))}
-                  className="w-4 h-4 accent-[#0F766E]"
-                />
-              </label>
-            );
-          })}
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-          <span className="text-xs text-slate-500">
-            {!siteStatsDraft.show_strip || activeStatsCount === 0
-              ? lang === 'ar'
-                ? 'الشريط مخفي حالياً ولن يظهر في الصفحة الرئيسية.'
-                : 'The strip is currently hidden from the homepage.'
-              : lang === 'ar'
-              ? `سيتم عرض ${activeStatsCount} من أصل 4 إحصائيات بتوزيع متوازن.`
-              : `Displaying ${activeStatsCount} of 4 counters in a balanced grid.`}
-          </span>
-          <PrimaryButton
-            type="button"
-            disabled={savingSiteStats}
-            onClick={() => void saveSiteStatsSettings()}
-            className="text-xs"
-          >
-            <CheckCircle2 className="w-4 h-4" />
-            <span>
-              {savingSiteStats
-                ? lang === 'ar'
-                  ? 'جاري الحفظ...'
-                  : 'Saving...'
-                : lang === 'ar'
-                ? 'حفظ إعدادات الشريط'
-                : 'Save Strip Settings'}
-            </span>
-          </PrimaryButton>
-        </div>
-      </Card>
-
-      <div className="flex items-center gap-2 text-xs font-semibold text-[#0F766E] dark:text-[#2DD4BF]">
-        <ShieldAlert className="w-4 h-4" />
-        <span>
-          {lang === 'ar'
-            ? 'المدير فقط يملك صلاحية تعديل الأدوار، ولا يمكن لأي مستخدم ترقية دوره بنفسه.'
-            : 'Only Admins may change account roles. Every change is logged.'}
-        </span>
-      </div>
-
-      <Card className="p-6 space-y-4">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2">
-            <UserPlus className="w-5 h-5 text-[#0F766E] dark:text-[#2DD4BF]" />
-            <h3 className="text-base font-extrabold">
-              {lang === 'ar' ? 'إضافة مدير جديد (صلاحيات لوحة الإدارة الكاملة)' : 'Add New Administrator (Full Dashboard Access)'}
-            </h3>
-          </div>
-          <p className="text-xs text-slate-500">
-            {lang === 'ar'
-              ? 'أضف مديراً جديداً بالاسم والبريد وكلمة المرور ليدخل مباشرة لنفس لوحة الإدارة بدون إنشاء حساب جديد.'
-              : 'Provision an additional administrator with email and password to share the exact same Admin Dashboard.'}
-          </p>
-        </div>
-        <form onSubmit={createSecondaryAdmin} className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <input
-            type="text"
-            required
-            placeholder={lang === 'ar' ? 'اسم المدير الجديد' : 'Admin Full Name'}
-            value={newAdmin.full_name}
-            onChange={(e) => setNewAdmin({ ...newAdmin, full_name: e.target.value })}
-            className="rounded-xl border border-[#D6CDB4] dark:border-[#294A7D] bg-[#FAF8F3] dark:bg-[#091529] px-3.5 py-2 text-sm"
-          />
-          <input
-            type="email"
-            dir="ltr"
-            required
-            placeholder="admin2@example.com"
-            value={newAdmin.email}
-            onChange={(e) => setNewAdmin({ ...newAdmin, email: e.target.value })}
-            className="rounded-xl border border-[#D6CDB4] dark:border-[#294A7D] bg-[#FAF8F3] dark:bg-[#091529] px-3.5 py-2 text-sm"
-          />
-          <div className="relative">
-            <input
-              type={showNewAdminPass ? 'text' : 'password'}
-              dir="ltr"
-              autoComplete="new-password"
-              required
-              minLength={8}
-              placeholder={lang === 'ar' ? 'كلمة المرور (8+ أحرف)' : 'Password (8+ chars)'}
-              value={newAdmin.password}
-              onChange={(e) => setNewAdmin({ ...newAdmin, password: e.target.value })}
-              className="w-full rounded-xl border border-[#D6CDB4] dark:border-[#294A7D] bg-[#FAF8F3] dark:bg-[#091529] pl-3.5 pr-10 py-2 text-sm"
-            />
-            <button
-              type="button"
-              onClick={() => setShowNewAdminPass((v) => !v)}
-              aria-label={showNewAdminPass ? 'Hide password' : 'Show password'}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-[#0F213E] dark:hover:text-[#F8F5EC] cursor-pointer"
-            >
-              {showNewAdminPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-            </button>
-          </div>
-          <div className="sm:col-span-3">
-            <PrimaryButton type="submit" disabled={creatingAdmin}>
-              <UserPlus className="w-4 h-4" />
-              <span>{creatingAdmin ? (lang === 'ar' ? 'جاري الإنشاء...' : 'Creating...') : lang === 'ar' ? 'إضافة المدير الجديد' : 'Create Administrator'}</span>
-            </PrimaryButton>
-          </div>
-        </form>
-      </Card>
-
-      <AdminListSearchHeader
-        search={profileSearch}
-        onSearchChange={setProfileSearch}
-        searchPlaceholder={lang === 'ar' ? 'ابحث باسم المستخدم أو البريد أو الدور...' : 'Search users by name, email, or role...'}
-        total={profileTotal}
-        isFetching={profilesList.isFetching}
-        lang={lang}
-      />
-
-      {profilesList.isLoading && !profilesList.data ? (
-        <AdminTableSkeleton rows={6} />
-      ) : (
-        <ResponsiveTable
-          data={profileItems}
-          emptyTitle={lang === 'ar' ? 'لا يوجد مستخدمون' : 'No users'}
-          columns={[
-            { key: 'name', header: lang === 'ar' ? 'الاسم' : 'Name', render: (r) => r.full_name },
-            { key: 'email', header: lang === 'ar' ? 'البريد' : 'Email', render: (r) => r.email },
-            {
-              key: 'status',
-              header: lang === 'ar' ? 'الحالة' : 'Status',
-              render: (r) => (
-                <span className={`text-xs font-bold ${Boolean(r.is_active) ? 'text-[#0F766E] dark:text-[#2DD4BF]' : 'text-[#C98A1E]'}`}>
-                  {Boolean(r.is_active) ? (lang === 'ar' ? 'مفعّل' : 'Active') : (lang === 'ar' ? 'بانتظار الموافقة' : 'Pending')}
-                </span>
-              ),
-            },
-            {
-              key: 'role',
-              header: lang === 'ar' ? 'الدور' : 'Role',
-              render: (r) => (
-                <select
-                  value={r.role}
-                  disabled={String(r.id) === String(user?.id)}
-                  onChange={(e) => changeRole(r.id, e.target.value as 'student' | 'admin' | 'guardian')}
-                  className="rounded-lg border border-[#D6CDB4] dark:border-[#294A7D] bg-[#FAF8F3] dark:bg-[#13284A] px-2.5 py-1 text-xs font-bold disabled:opacity-60"
-                >
-                  {r.role === 'teacher' && (
-                    <option value="teacher" disabled>
-                      teacher (disabled)
-                    </option>
-                  )}
-                  <option value="student">student</option>
-                  <option value="admin">admin</option>
-                  <option value="guardian">guardian</option>
-                </select>
-              ),
-            },
-            {
-              key: 'actions',
-              header: lang === 'ar' ? 'الإجراءات' : 'Actions',
-              align: 'end',
-              render: (r) => (
-                <div className="inline-flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setResetTargetUser({ id: r.id, email: r.email, full_name: r.full_name });
-                      setAdminNewPassword('');
-                      setShowAdminNewPassword(false);
-                    }}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#D6CDB4] dark:border-[#294A7D] bg-[#FAF8F3] dark:bg-[#13284A] hover:border-[#C98A1E] px-2.5 py-1 text-xs font-bold cursor-pointer"
-                  >
-                    <KeyRound className="w-3.5 h-3.5 text-[#C98A1E]" />
-                    <span>{lang === 'ar' ? 'تعيين كلمة مرور' : 'Set Password'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={String(r.id) === String(user?.id)}
-                    onClick={() => setDeleteTarget({ type: 'user', id: r.id, label: `${r.full_name} · ${r.email}` })}
-                    className="p-1.5 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
-                    title={lang === 'ar' ? 'حذف المستخدم نهائياً' : 'Delete User Permanently'}
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-              ),
-            },
-          ]}
-        />
-      )}
-
-      <AdminListPagination
-        page={profilePage}
-        totalPages={profileTotalPages}
-        total={profileTotal}
-        limit={ADMIN_PAGE_LIMIT}
-        isFetching={profilesList.isFetching}
-        onPageChange={setProfilePage}
-        lang={lang}
-      />
-
-      {resetTargetUser && (
-        <Card className="p-5 space-y-3 border-[#C98A1E]/50">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-sm font-extrabold">
-              <KeyRound className="w-4 h-4 text-[#C98A1E]" />
-              <span>
+      {settingsSubTab === 'site' && (
+        <Card className="p-6 space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <SlidersHorizontal className="w-5 h-5 text-[#C98A1E]" />
+                <h3 className="text-base font-extrabold">
+                  {lang === 'ar' ? 'التحكم في شريط إحصائيات الصفحة الرئيسية' : 'Homepage Stats Strip Controls'}
+                </h3>
+              </div>
+              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
                 {lang === 'ar'
-                  ? `تعيين كلمة مرور جديدة للحساب: ${resetTargetUser.full_name} (${resetTargetUser.email})`
-                  : `Set New Password for ${resetTargetUser.full_name} (${resetTargetUser.email})`}
-              </span>
+                  ? 'يتيح لك هذا الخيار إظهار أو إخفاء شريط الأرقام بالكامل في الصفحة الرئيسية (مفيد في بداية انطلاق الأكاديمية) أو اختيار رقم أو رقمين فقط ليظهرا بشكل متوازن.'
+                  : 'Show or hide the public stats strip entirely, or select individual counters to display.'}
+              </p>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setResetTargetUser(null);
-                setAdminNewPassword('');
-              }}
-              className="text-xs text-slate-500 hover:underline cursor-pointer"
-            >
-              {lang === 'ar' ? 'إغلاق' : 'Close'}
-            </button>
-          </div>
-          <form
-            onSubmit={async (e) => {
-              e.preventDefault();
-              if (adminNewPassword.length < 8) {
-                toast(lang === 'ar' ? 'كلمة المرور يجب أن تكون 8 أحرف على الأقل' : 'Password must be at least 8 characters', 'error');
-                return;
-              }
-              setResettingUserPass(true);
-              try {
-                const targetSnap = resetTargetUser;
-                const passSnap = adminNewPassword;
-                await runWithAdminReauth(
-                  {
-                    titleAr: 'تأكيد إعادة تعيين كلمة المرور',
-                    titleEn: 'Confirm Password Reset',
-                    descriptionAr: `سيتم تغيير كلمة مرور (${targetSnap.email}) وإنهاء جلساته النشطة فوراً.`,
-                    descriptionEn: `Resetting password for (${targetSnap.email}) will invalidate active sessions.`,
-                  },
-                  async (reauth) => {
-                    await apiFetch(`/api/admin/users/${targetSnap.id}/reset-password`, {
-                      method: 'POST',
-                      body: JSON.stringify({ newPassword: passSnap, ...reauth }),
-                    });
-                    toast(
-                      lang === 'ar'
-                        ? `تم تعيين كلمة المرور الجديدة لحساب ${targetSnap.email} بنجاح`
-                        : `Password updated for ${targetSnap.email}`,
-                      'success'
-                    );
-                    setResetTargetUser(null);
-                    setAdminNewPassword('');
-                  }
-                );
-              } catch (err: unknown) {
-                toast(err instanceof Error ? err.message : 'Reset failed', 'error');
-              } finally {
-                setResettingUserPass(false);
-              }
-            }}
-            className="flex flex-wrap items-center gap-3"
-          >
-            <div className="relative flex-1 min-w-[220px]">
+            <label className="inline-flex items-center gap-2.5 rounded-xl border border-[#D6CDB4] dark:border-[#294A7D] bg-[#FAF8F3] dark:bg-[#13284A] px-3.5 py-2 text-xs font-extrabold cursor-pointer select-none shrink-0">
               <input
-                type={showAdminNewPassword ? 'text' : 'password'}
-                dir="ltr"
-                autoComplete="new-password"
-                required
-                minLength={8}
-                value={adminNewPassword}
-                onChange={(e) => setAdminNewPassword(e.target.value)}
-                placeholder={lang === 'ar' ? 'أدخل كلمة المرور الجديدة (8 أحرف فأكثر)' : 'Enter new password (8+ chars)'}
-                className="w-full rounded-xl border border-[#D6CDB4] dark:border-[#294A7D] bg-[#FAF8F3] dark:bg-[#091529] pl-3.5 pr-10 py-2 text-sm"
+                type="checkbox"
+                checked={siteStatsDraft.show_strip}
+                onChange={(e) => setSiteStatsDraft((prev) => ({ ...prev, show_strip: e.target.checked }))}
+                className="w-4 h-4 accent-[#0F766E]"
               />
-              <button
-                type="button"
-                onClick={() => setShowAdminNewPassword((v) => !v)}
-                aria-label={showAdminNewPassword ? 'Hide password' : 'Show password'}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-[#0F213E] dark:hover:text-[#F8F5EC] cursor-pointer"
-              >
-                {showAdminNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-              </button>
-            </div>
-            <PrimaryButton type="submit" disabled={resettingUserPass} className="text-xs">
-              {resettingUserPass
-                ? lang === 'ar' ? 'جاري الحفظ...' : 'Saving...'
-                : lang === 'ar' ? 'حفظ كلمة المرور الجديدة' : 'Save New Password'}
+              <span>{lang === 'ar' ? 'إظهار الشريط في الرئيسية' : 'Show Strip on Homepage'}</span>
+            </label>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {[
+              {
+                key: 'show_students' as const,
+                labelAr: 'عدد الطلاب',
+                labelEn: 'Active Students Count',
+                hintAr: 'يعرض إجمالي الطلاب المسجلين حالياً',
+                hintEn: 'Displays currently enrolled students',
+              },
+              {
+                key: 'show_teachers' as const,
+                labelAr: 'عدد المعلمين',
+                labelEn: 'Certified Teachers Count',
+                hintAr: 'يعرض عدد المعلمين والمعلمات المعتمدين',
+                hintEn: 'Displays total certified teachers',
+              },
+              {
+                key: 'show_courses' as const,
+                labelAr: 'عدد الحلقات والدورات',
+                labelEn: 'Courses Count',
+                hintAr: 'يعرض عدد الدورات النشطة في الأكاديمية',
+                hintEn: 'Displays active academy courses',
+              },
+              {
+                key: 'show_lessons' as const,
+                labelAr: 'عدد الحصص المجدولة',
+                labelEn: 'Scheduled Lessons Count',
+                hintAr: 'يعرض إجمالي الحصص والدروس المنشأة',
+                hintEn: 'Displays scheduled live sessions',
+              },
+            ].map((item) => {
+              const enabled = siteStatsDraft[item.key];
+              return (
+                <label
+                  key={item.key}
+                  className={`flex items-start justify-between gap-2 rounded-xl border px-3.5 py-3 text-xs cursor-pointer transition-colors ${
+                    !siteStatsDraft.show_strip
+                      ? 'opacity-50 border-[#E5DEC9] dark:border-[#233C63] bg-[#FAF8F3] dark:bg-[#091529]'
+                      : enabled
+                      ? 'border-[#0F766E] bg-[#0F766E]/10 text-[#0F213E] dark:text-[#F8F5EC]'
+                      : 'border-[#E5DEC9] dark:border-[#233C63] bg-[#FAF8F3] dark:bg-[#13284A] text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  <div className="space-y-0.5">
+                    <div className="font-bold">{lang === 'ar' ? item.labelAr : item.labelEn}</div>
+                    <div className="text-[11px] opacity-80">{lang === 'ar' ? item.hintAr : item.hintEn}</div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    disabled={!siteStatsDraft.show_strip}
+                    checked={enabled}
+                    onChange={(e) => setSiteStatsDraft((prev) => ({ ...prev, [item.key]: e.target.checked }))}
+                    className="w-4 h-4 accent-[#0F766E] mt-0.5 shrink-0"
+                  />
+                </label>
+              );
+            })}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <span className="text-xs text-slate-500">
+              {!siteStatsDraft.show_strip || activeStatsCount === 0
+                ? lang === 'ar'
+                  ? 'الشريط مخفي حالياً ولن يظهر في الصفحة الرئيسية.'
+                  : 'The strip is currently hidden from the homepage.'
+                : lang === 'ar'
+                ? `سيتم عرض ${activeStatsCount} من أصل 4 إحصائيات بتوزيع متوازن.`
+                : `Displaying ${activeStatsCount} of 4 counters in a balanced grid.`}
+            </span>
+            <PrimaryButton
+              type="button"
+              disabled={savingSiteStats}
+              onClick={() => void saveSiteStatsSettings()}
+              className="text-xs"
+            >
+              <CheckCircle2 className="w-4 h-4" />
+              <span>
+                {savingSiteStats
+                  ? lang === 'ar'
+                    ? 'جاري الحفظ...'
+                    : 'Saving...'
+                  : lang === 'ar'
+                  ? 'حفظ إعدادات الشريط'
+                  : 'Save Strip Settings'}
+              </span>
             </PrimaryButton>
-          </form>
+          </div>
         </Card>
       )}
 
-      <ChangePasswordCard />
+      {settingsSubTab === 'users' && (
+        <div className="space-y-6">
+          <div className="flex items-center gap-2 text-xs font-semibold text-[#0F766E] dark:text-[#2DD4BF]">
+            <ShieldAlert className="w-4 h-4" />
+            <span>
+              {lang === 'ar'
+                ? 'المدير فقط يملك صلاحية تعديل الأدوار، ولا يمكن لأي مستخدم ترقية دوره بنفسه، وجميع التغييرات مسجّلة في سجل العمليات.'
+                : 'Only Admins may change account roles. Every change is logged.'}
+            </span>
+          </div>
 
-      {launchStatus && (
-        <Card className="p-6 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <Rocket className="w-5 h-5 text-[#0F766E] dark:text-[#2DD4BF]" />
-              <div>
-                <h3 className="font-bold text-base">
-                  {lang === 'ar' ? 'جاهزية الإطلاق والربط الحي مع Supabase' : 'Supabase Live Connection & Launch Readiness'}
+          <Card className="p-6 space-y-4">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <UserPlus className="w-5 h-5 text-[#0F766E] dark:text-[#2DD4BF]" />
+                <h3 className="text-base font-extrabold">
+                  {lang === 'ar' ? 'إضافة مدير جديد (صلاحيات لوحة الإدارة الكاملة)' : 'Add New Administrator (Full Dashboard Access)'}
                 </h3>
-                {launchStatus.supabaseHost && (
-                  <div className="text-xs font-mono-tabular text-slate-500">{launchStatus.supabaseHost}</div>
-                )}
               </div>
+              <p className="text-xs text-slate-500">
+                {lang === 'ar'
+                  ? 'أضف مديراً جديداً بالاسم والبريد وكلمة المرور ليدخل مباشرة لنفس لوحة الإدارة ويساعدك في المتابعة.'
+                  : 'Provision an additional administrator with email and password to share the exact same Admin Dashboard.'}
+              </p>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <SecondaryButton
-                type="button"
-                className="text-xs"
-                onClick={() => {
-                  fetchLaunchStatus();
-                  toast(lang === 'ar' ? 'تم تحديث فحص الاتصال الحي' : 'Live connection check refreshed', 'info');
-                }}
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-                <span>{lang === 'ar' ? 'تحديث الفحص' : 'Refresh Check'}</span>
-              </SecondaryButton>
-              {launchStatus.supabaseConfigured && (
-                <PrimaryButton
+            <form onSubmit={createSecondaryAdmin} className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <input
+                type="text"
+                required
+                placeholder={lang === 'ar' ? 'اسم المدير الجديد' : 'Admin Full Name'}
+                value={newAdmin.full_name}
+                onChange={(e) => setNewAdmin({ ...newAdmin, full_name: e.target.value })}
+                className="rounded-xl border border-[#D6CDB4] dark:border-[#294A7D] bg-[#FAF8F3] dark:bg-[#091529] px-3.5 py-2 text-sm"
+              />
+              <input
+                type="email"
+                dir="ltr"
+                required
+                placeholder="admin2@example.com"
+                value={newAdmin.email}
+                onChange={(e) => setNewAdmin({ ...newAdmin, email: e.target.value })}
+                className="rounded-xl border border-[#D6CDB4] dark:border-[#294A7D] bg-[#FAF8F3] dark:bg-[#091529] px-3.5 py-2 text-sm"
+              />
+              <div className="relative">
+                <input
+                  type={showNewAdminPass ? 'text' : 'password'}
+                  dir="ltr"
+                  autoComplete="new-password"
+                  required
+                  minLength={8}
+                  placeholder={lang === 'ar' ? 'كلمة المرور (8+ أحرف)' : 'Password (8+ chars)'}
+                  value={newAdmin.password}
+                  onChange={(e) => setNewAdmin({ ...newAdmin, password: e.target.value })}
+                  className="w-full rounded-xl border border-[#D6CDB4] dark:border-[#294A7D] bg-[#FAF8F3] dark:bg-[#091529] pl-3.5 pr-10 py-2 text-sm"
+                />
+                <button
                   type="button"
-                  disabled={syncingSupabase}
-                  className="text-xs"
-                  onClick={async () => {
-                    setSyncingSupabase(true);
-                    try {
-                      const res = await apiFetch<{ created: number; existing: number; errors: string[] }>(
-                        '/api/admin/supabase/sync-users',
-                        { method: 'POST' }
-                      );
-                      toast(
-                        lang === 'ar'
-                          ? `تمت المزامنة: ${res.created} حساب جديد · ${res.existing} موجود مسبقاً`
-                          : `Synced: ${res.created} created · ${res.existing} existing`,
-                        res.errors.length ? 'info' : 'success'
-                      );
-                      fetchLaunchStatus();
-                    } catch (err) {
-                      toast(err instanceof Error ? err.message : 'Sync failed', 'error');
-                    } finally {
-                      setSyncingSupabase(false);
-                    }
-                  }}
+                  onClick={() => setShowNewAdminPass((v) => !v)}
+                  aria-label={showNewAdminPass ? 'Hide password' : 'Show password'}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-[#0F213E] dark:hover:text-[#F8F5EC] cursor-pointer"
                 >
-                  <span>
-                    {syncingSupabase
-                      ? lang === 'ar' ? 'جاري المزامنة...' : 'Syncing...'
-                      : lang === 'ar' ? 'مزامنة المستخدمين مع Supabase Auth' : 'Sync Users to Supabase Auth'}
-                  </span>
-                </PrimaryButton>
-              )}
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
-            {[
-              { label: 'SUPABASE_URL & SERVICE_ROLE (Server)', ok: launchStatus.supabaseConfigured },
-              { label: 'VITE_SUPABASE_ANON (Browser SDK)', ok: isBrowserSupabaseConfigured() },
-              {
-                label: lang === 'ar'
-                  ? `اتصال Supabase Auth الحي (${launchStatus.authUsersCount ?? 0} مستخدم)`
-                  : `Live Supabase Auth (${launchStatus.authUsersCount ?? 0} users)`,
-                ok: Boolean(launchStatus.authConnected),
-              },
-              {
-                label: lang === 'ar' ? 'جداول قاعدة بيانات Supabase (SQL Schema)' : 'Supabase Tables Applied (SQL Schema)',
-                ok: Boolean(launchStatus.schemaApplied),
-              },
-              {
-                label: lang === 'ar' ? 'مفتاح الجلسات SESSION_SECRET' : 'SESSION_SECRET (24+ chars)',
-                ok: launchStatus.sessionSecretConfigured,
-              },
-              {
-                label: lang === 'ar' ? 'إغلاق أزرار الدخول السريع للإنتاج' : 'Demo Buttons Disabled for Prod',
-                ok: !launchStatus.demoLoginEnabled,
-              },
-            ].map((item) => (
-              <div
-                key={item.label}
-                className="flex items-center justify-between gap-2 rounded-xl border border-[#E5DEC9] dark:border-[#233C63] bg-[#FAF8F3] dark:bg-[#13284A] px-3 py-2.5"
-              >
-                <span className="font-semibold truncate">{item.label}</span>
-                {item.ok ? (
-                  <CheckCircle2 className="w-4 h-4 shrink-0 text-[#0F766E] dark:text-[#2DD4BF]" />
-                ) : (
-                  <XCircle className="w-4 h-4 shrink-0 text-[#C98A1E]" />
-                )}
+                  {showNewAdminPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
               </div>
-            ))}
-          </div>
+              <div className="sm:col-span-3">
+                <PrimaryButton type="submit" disabled={creatingAdmin}>
+                  <UserPlus className="w-4 h-4" />
+                  <span>{creatingAdmin ? (lang === 'ar' ? 'جاري الإنشاء...' : 'Creating...') : lang === 'ar' ? 'إضافة المدير الجديد' : 'Create Administrator'}</span>
+                </PrimaryButton>
+              </div>
+            </form>
+          </Card>
 
-          {launchStatus.connectionError && (
-            <p className="text-xs text-red-600 dark:text-red-400 font-mono-tabular">
-              {launchStatus.connectionError}
-            </p>
+          <AdminListSearchHeader
+            search={profileSearch}
+            onSearchChange={setProfileSearch}
+            searchPlaceholder={lang === 'ar' ? 'ابحث باسم المستخدم أو البريد أو الدور...' : 'Search users by name, email, or role...'}
+            total={profileTotal}
+            isFetching={profilesList.isFetching}
+            lang={lang}
+          />
+
+          {profilesList.isLoading && !profilesList.data ? (
+            <AdminTableSkeleton rows={6} />
+          ) : (
+            <ResponsiveTable
+              data={profileItems}
+              emptyTitle={lang === 'ar' ? 'لا يوجد مستخدمون' : 'No users'}
+              columns={[
+                { key: 'name', header: lang === 'ar' ? 'الاسم' : 'Name', render: (r) => r.full_name },
+                { key: 'email', header: lang === 'ar' ? 'البريد' : 'Email', render: (r) => r.email },
+                {
+                  key: 'status',
+                  header: lang === 'ar' ? 'الحالة' : 'Status',
+                  render: (r) => (
+                    <span className={`text-xs font-bold ${Boolean(r.is_active) ? 'text-[#0F766E] dark:text-[#2DD4BF]' : 'text-[#C98A1E]'}`}>
+                      {Boolean(r.is_active) ? (lang === 'ar' ? 'مفعّل' : 'Active') : (lang === 'ar' ? 'بانتظار الموافقة' : 'Pending')}
+                    </span>
+                  ),
+                },
+                {
+                  key: 'role',
+                  header: lang === 'ar' ? 'الدور' : 'Role',
+                  render: (r) => (
+                    <select
+                      value={r.role}
+                      disabled={String(r.id) === String(user?.id)}
+                      onChange={(e) => changeRole(r.id, e.target.value as 'student' | 'admin' | 'guardian')}
+                      className="rounded-lg border border-[#D6CDB4] dark:border-[#294A7D] bg-[#FAF8F3] dark:bg-[#13284A] px-2.5 py-1 text-xs font-bold disabled:opacity-60"
+                    >
+                      {r.role === 'teacher' && (
+                        <option value="teacher" disabled>
+                          teacher (disabled)
+                        </option>
+                      )}
+                      <option value="student">student</option>
+                      <option value="admin">admin</option>
+                      <option value="guardian">guardian</option>
+                    </select>
+                  ),
+                },
+                {
+                  key: 'actions',
+                  header: lang === 'ar' ? 'الإجراءات' : 'Actions',
+                  align: 'end',
+                  render: (r) => (
+                    <div className="inline-flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setResetTargetUser({ id: r.id, email: r.email, full_name: r.full_name });
+                          setAdminNewPassword('');
+                          setShowAdminNewPassword(false);
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#D6CDB4] dark:border-[#294A7D] bg-[#FAF8F3] dark:bg-[#13284A] hover:border-[#C98A1E] px-2.5 py-1 text-xs font-bold cursor-pointer"
+                      >
+                        <KeyRound className="w-3.5 h-3.5 text-[#C98A1E]" />
+                        <span>{lang === 'ar' ? 'تعيين كلمة مرور' : 'Set Password'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={String(r.id) === String(user?.id)}
+                        onClick={() => setDeleteTarget({ type: 'user', id: r.id, label: `${r.full_name} · ${r.email}` })}
+                        className="p-1.5 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                        title={lang === 'ar' ? 'حذف المستخدم نهائياً' : 'Delete User Permanently'}
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ),
+                },
+              ]}
+            />
           )}
 
-          <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-            {launchStatus.authConnected && !launchStatus.schemaApplied
-              ? lang === 'ar'
-                ? 'تم التحقق من الاتصال الحي بـ Supabase Auth بنجاح! الخطوة المتبقية لجداول قاعدة البيانات: انسخ ملف supabase_schema.sql أدناه وشغّله داخل SQL Editor في لوحة تحكم Supabase لإنشاء الجداول وتفعيل سياسات RLS.'
-                : 'Live Supabase Auth is connected! Next step for Postgres tables: copy supabase_schema.sql below and run it in your Supabase SQL Editor to create tables and RLS policies.'
-              : lang === 'ar'
-              ? 'مفتاح SUPABASE_SERVICE_ROLE_KEY محفوظ على الخادم فقط داخل .env، بينما يستخدم المتصفح مفتاح VITE_SUPABASE_ANON_KEY العام فقط.'
-              : 'SUPABASE_SERVICE_ROLE_KEY remains strictly server-side in .env, while the browser only uses the publishable VITE_SUPABASE_ANON_KEY.'}
-          </p>
-        </Card>
+          <AdminListPagination
+            page={profilePage}
+            totalPages={profileTotalPages}
+            total={profileTotal}
+            limit={ADMIN_PAGE_LIMIT}
+            isFetching={profilesList.isFetching}
+            onPageChange={setProfilePage}
+            lang={lang}
+          />
+
+          {resetTargetUser && (
+            <Card className="p-5 space-y-3 border-[#C98A1E]/50">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-sm font-extrabold">
+                  <KeyRound className="w-4 h-4 text-[#C98A1E]" />
+                  <span>
+                    {lang === 'ar'
+                      ? `تعيين كلمة مرور جديدة للحساب: ${resetTargetUser.full_name} (${resetTargetUser.email})`
+                      : `Set New Password for ${resetTargetUser.full_name} (${resetTargetUser.email})`}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setResetTargetUser(null);
+                    setAdminNewPassword('');
+                  }}
+                  className="text-xs text-slate-500 hover:underline cursor-pointer"
+                >
+                  {lang === 'ar' ? 'إغلاق' : 'Close'}
+                </button>
+              </div>
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (adminNewPassword.length < 8) {
+                    toast(lang === 'ar' ? 'كلمة المرور يجب أن تكون 8 أحرف على الأقل' : 'Password must be at least 8 characters', 'error');
+                    return;
+                  }
+                  setResettingUserPass(true);
+                  try {
+                    const targetSnap = resetTargetUser;
+                    const passSnap = adminNewPassword;
+                    await runWithAdminReauth(
+                      {
+                        titleAr: 'تأكيد إعادة تعيين كلمة المرور',
+                        titleEn: 'Confirm Password Reset',
+                        descriptionAr: `سيتم تغيير كلمة مرور (${targetSnap.email}) وإنهاء جلساته النشطة فوراً.`,
+                        descriptionEn: `Resetting password for (${targetSnap.email}) will invalidate active sessions.`,
+                      },
+                      async (reauth) => {
+                        await apiFetch(`/api/admin/users/${targetSnap.id}/reset-password`, {
+                          method: 'POST',
+                          body: JSON.stringify({ newPassword: passSnap, ...reauth }),
+                        });
+                        toast(
+                          lang === 'ar'
+                            ? `تم تعيين كلمة المرور الجديدة لحساب ${targetSnap.email} بنجاح`
+                            : `Password updated for ${targetSnap.email}`,
+                          'success'
+                        );
+                        setResetTargetUser(null);
+                        setAdminNewPassword('');
+                      }
+                    );
+                  } catch (err: unknown) {
+                    toast(err instanceof Error ? err.message : 'Reset failed', 'error');
+                  } finally {
+                    setResettingUserPass(false);
+                  }
+                }}
+                className="flex flex-wrap items-center gap-3"
+              >
+                <div className="relative flex-1 min-w-[220px]">
+                  <input
+                    type={showAdminNewPassword ? 'text' : 'password'}
+                    dir="ltr"
+                    autoComplete="new-password"
+                    required
+                    minLength={8}
+                    value={adminNewPassword}
+                    onChange={(e) => setAdminNewPassword(e.target.value)}
+                    placeholder={lang === 'ar' ? 'أدخل كلمة المرور الجديدة (8 أحرف فأكثر)' : 'Enter new password (8+ chars)'}
+                    className="w-full rounded-xl border border-[#D6CDB4] dark:border-[#294A7D] bg-[#FAF8F3] dark:bg-[#091529] pl-3.5 pr-10 py-2 text-sm"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowAdminNewPassword((v) => !v)}
+                    aria-label={showAdminNewPassword ? 'Hide password' : 'Show password'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-[#0F213E] dark:hover:text-[#F8F5EC] cursor-pointer"
+                  >
+                    {showAdminNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+                <PrimaryButton type="submit" disabled={resettingUserPass} className="text-xs">
+                  {resettingUserPass
+                    ? lang === 'ar' ? 'جاري الحفظ...' : 'Saving...'
+                    : lang === 'ar' ? 'حفظ كلمة المرور الجديدة' : 'Save New Password'}
+                </PrimaryButton>
+              </form>
+            </Card>
+          )}
+
+          <ChangePasswordCard />
+        </div>
       )}
 
-      <Card className="p-6 space-y-3">
-        <div className="flex items-center justify-between">
-          <h3 className="font-bold text-base">Supabase PostgreSQL + RLS Schema</h3>
-          <SecondaryButton
-            className="text-xs"
-            onClick={() => {
-              const blob = new Blob([schemaSql], { type: 'text/sql' });
-              const url = URL.createObjectURL(blob);
-              const a = document.createElement('a');
-              a.href = url;
-              a.download = 'supabase_schema.sql';
-              a.click();
-              URL.revokeObjectURL(url);
-            }}
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>{lang === 'ar' ? 'تحميل ملف SQL' : 'Download SQL'}</span>
-          </SecondaryButton>
+      {settingsSubTab === 'infra' && (
+        <div className="space-y-6">
+          {launchStatus && (
+            <Card className="p-6 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <Rocket className="w-5 h-5 text-[#0F766E] dark:text-[#2DD4BF]" />
+                  <div>
+                    <h3 className="font-bold text-base">
+                      {lang === 'ar' ? 'جاهزية الإطلاق والربط الحي مع Supabase' : 'Supabase Live Connection & Launch Readiness'}
+                    </h3>
+                    {launchStatus.supabaseHost && (
+                      <div className="text-xs font-mono-tabular text-slate-500">{launchStatus.supabaseHost}</div>
+                    )}
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <SecondaryButton
+                    type="button"
+                    className="text-xs"
+                    onClick={() => {
+                      fetchLaunchStatus();
+                      toast(lang === 'ar' ? 'تم تحديث فحص الاتصال الحي' : 'Live connection check refreshed', 'info');
+                    }}
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>{lang === 'ar' ? 'تحديث الفحص' : 'Refresh Check'}</span>
+                  </SecondaryButton>
+                  {launchStatus.supabaseConfigured && (
+                    <PrimaryButton
+                      type="button"
+                      disabled={syncingSupabase}
+                      className="text-xs"
+                      onClick={async () => {
+                        setSyncingSupabase(true);
+                        try {
+                          const res = await apiFetch<{ created: number; existing: number; errors: string[] }>(
+                            '/api/admin/supabase/sync-users',
+                            { method: 'POST' }
+                          );
+                          toast(
+                            lang === 'ar'
+                              ? `تمت المزامنة: ${res.created} حساب جديد · ${res.existing} موجود مسبقاً`
+                              : `Synced: ${res.created} created · ${res.existing} existing`,
+                            res.errors.length ? 'info' : 'success'
+                          );
+                          fetchLaunchStatus();
+                        } catch (err) {
+                          toast(err instanceof Error ? err.message : 'Sync failed', 'error');
+                        } finally {
+                          setSyncingSupabase(false);
+                        }
+                      }}
+                    >
+                      <span>
+                        {syncingSupabase
+                          ? lang === 'ar' ? 'جاري المزامنة...' : 'Syncing...'
+                          : lang === 'ar' ? 'مزامنة المستخدمين مع Supabase Auth' : 'Sync Users to Supabase Auth'}
+                      </span>
+                    </PrimaryButton>
+                  )}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
+                {[
+                  { label: 'SUPABASE_URL & SERVICE_ROLE (Server)', ok: launchStatus.supabaseConfigured },
+                  { label: 'VITE_SUPABASE_ANON (Browser SDK)', ok: isBrowserSupabaseConfigured() },
+                  {
+                    label: lang === 'ar'
+                      ? `اتصال Supabase Auth الحي (${launchStatus.authUsersCount ?? 0} مستخدم)`
+                      : `Live Supabase Auth (${launchStatus.authUsersCount ?? 0} users)`,
+                    ok: Boolean(launchStatus.authConnected),
+                  },
+                  {
+                    label: lang === 'ar' ? 'جداول قاعدة بيانات Supabase (SQL Schema)' : 'Supabase Tables Applied (SQL Schema)',
+                    ok: Boolean(launchStatus.schemaApplied),
+                  },
+                  {
+                    label: lang === 'ar' ? 'مفتاح الجلسات SESSION_SECRET' : 'SESSION_SECRET (24+ chars)',
+                    ok: launchStatus.sessionSecretConfigured,
+                  },
+                  {
+                    label: lang === 'ar' ? 'إغلاق أزرار الدخول السريع للإنتاج' : 'Demo Buttons Disabled for Prod',
+                    ok: !launchStatus.demoLoginEnabled,
+                  },
+                ].map((item) => (
+                  <div
+                    key={item.label}
+                    className="flex items-center justify-between gap-2 rounded-xl border border-[#E5DEC9] dark:border-[#233C63] bg-[#FAF8F3] dark:bg-[#13284A] px-3 py-2.5"
+                  >
+                    <span className="font-semibold truncate">{item.label}</span>
+                    {item.ok ? (
+                      <CheckCircle2 className="w-4 h-4 shrink-0 text-[#0F766E] dark:text-[#2DD4BF]" />
+                    ) : (
+                      <XCircle className="w-4 h-4 shrink-0 text-[#C98A1E]" />
+                    )}
+                  </div>
+                ))}
+              </div>
+
+              {launchStatus.connectionError && (
+                <p className="text-xs text-red-600 dark:text-red-400 font-mono-tabular">
+                  {launchStatus.connectionError}
+                </p>
+              )}
+
+              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                {launchStatus.authConnected && !launchStatus.schemaApplied
+                  ? lang === 'ar'
+                    ? 'تم التحقق من الاتصال الحي بـ Supabase Auth بنجاح! الخطوة المتبقية لجداول قاعدة البيانات: انسخ ملف supabase_schema.sql أدناه وشغّله داخل SQL Editor في لوحة تحكم Supabase لإنشاء الجداول وتفعيل سياسات RLS.'
+                    : 'Live Supabase Auth is connected! Next step for Postgres tables: copy supabase_schema.sql below and run it in your Supabase SQL Editor to create tables and RLS policies.'
+                  : lang === 'ar'
+                  ? 'مفتاح SUPABASE_SERVICE_ROLE_KEY محفوظ على الخادم فقط داخل .env، بينما يستخدم المتصفح مفتاح VITE_SUPABASE_ANON_KEY العام فقط.'
+                  : 'SUPABASE_SERVICE_ROLE_KEY remains strictly server-side in .env, while the browser only uses the publishable VITE_SUPABASE_ANON_KEY.'}
+              </p>
+            </Card>
+          )}
+
+          <Card className="p-6 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-base">Supabase PostgreSQL + RLS Schema</h3>
+              <SecondaryButton
+                className="text-xs"
+                onClick={() => {
+                  const blob = new Blob([schemaSql], { type: 'text/sql' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = 'supabase_schema.sql';
+                  a.click();
+                  URL.revokeObjectURL(url);
+                }}
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>{lang === 'ar' ? 'تحميل ملف SQL' : 'Download SQL'}</span>
+              </SecondaryButton>
+            </div>
+            <pre dir="ltr" className="max-h-64 overflow-auto rounded-xl bg-[#091529] text-slate-200 p-4 text-xs font-mono-tabular">
+              {schemaSql || 'Loading supabase_schema.sql...'}
+            </pre>
+          </Card>
         </div>
-        <pre dir="ltr" className="max-h-64 overflow-auto rounded-xl bg-[#091529] text-slate-200 p-4 text-xs font-mono-tabular">
-          {schemaSql || 'Loading supabase_schema.sql...'}
-        </pre>
-      </Card>
+      )}
+
       {confirmDeleteModalNode}
       {adminReauthModalNode}
     </div>

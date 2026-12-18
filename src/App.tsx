@@ -10,14 +10,9 @@ import {
   User,
   Users,
   ClipboardList,
-  Wallet,
   UserPlus,
-  Scale,
-  History,
   Settings,
   GraduationCap,
-  Trophy,
-  MessageSquare,
 } from 'lucide-react';
 import { QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { AppProvider, useApp } from './contexts/AppContext';
@@ -28,6 +23,7 @@ import type { PublicOverview } from './types';
 import { PublicLayout } from './components/public/PublicLayout';
 import { HomePage } from './pages/public/HomePage';
 import { CommunityPage } from './pages/public/CommunityPage';
+import { VideosPage } from './pages/public/VideosPage';
 import { PlacementTestPage } from './pages/public/PlacementTestPage';
 import { AdmissionPage } from './pages/public/AdmissionPage';
 import {
@@ -78,59 +74,54 @@ const ALL_DASHBOARD_TABS: NavTab[] = [
   { id: 'home', label_ar: 'الرئيسية', label_en: 'Home', icon: Home, allowedRoles: ['student', 'guardian'] },
   { id: 'lessons', label_ar: 'الدروس واللينكات', label_en: 'Lessons & Links', icon: BookOpen, allowedRoles: ['student', 'guardian'] },
   { id: 'schedule', label_ar: 'الجدول', label_en: 'Schedule', icon: Calendar, allowedRoles: ['student', 'guardian'] },
-  { id: 'exams', label_ar: 'الامتحانات', label_en: 'Exams', icon: FileCheck, allowedRoles: ['student', 'guardian', 'admin'] },
+  { id: 'exams', label_ar: 'الامتحانات', label_en: 'Exams', icon: FileCheck, allowedRoles: ['student', 'guardian'] },
   { id: 'recitations', label_ar: 'التسميع والتقييم', label_en: 'Recitations & Reviews', icon: ClipboardList, allowedRoles: ['student', 'guardian'] },
-  { id: 'games', label_ar: 'الألعاب', label_en: 'Games', icon: Gamepad2, allowedRoles: ['student', 'guardian', 'admin'] },
-  { id: 'certificates', label_ar: 'الشهادات', label_en: 'Certificates', icon: Award, allowedRoles: ['student', 'guardian', 'admin'] },
-  { id: 'announcements', label_ar: 'الإعلانات', label_en: 'Announcements', icon: Megaphone, allowedRoles: ['student', 'guardian', 'admin'] },
+  { id: 'games', label_ar: 'الألعاب', label_en: 'Games', icon: Gamepad2, allowedRoles: ['student', 'guardian'] },
+  { id: 'certificates', label_ar: 'الشهادات', label_en: 'Certificates', icon: Award, allowedRoles: ['student', 'guardian'] },
+  { id: 'announcements', label_ar: 'الإعلانات', label_en: 'Announcements', icon: Megaphone, allowedRoles: ['student', 'guardian'] },
   { id: 'profile', label_ar: 'الملف الشخصي والصور', label_en: 'Profile & Photos', icon: User, allowedRoles: ['student', 'guardian'] },
+];
 
-  // Academic Management Tabs (Admin)
-  { id: 'courses', label_ar: 'الكورسات', label_en: 'Courses', icon: BookOpen, allowedRoles: ['admin'] },
-  { id: 'students', label_ar: 'الطلاب', label_en: 'Students', icon: Users, allowedRoles: ['admin'] },
-  { id: 'honors', label_ar: 'لوحة الشرف', label_en: 'Honor Roll', icon: Trophy, allowedRoles: ['admin'] },
-  { id: 'payroll', label_ar: 'المرتبات', label_en: 'Payroll', icon: Wallet, allowedRoles: ['admin'] },
-
-  // Admin Tabs (strictly admin)
-  { id: 'overview', label_ar: 'نظرة عامة', label_en: 'Overview', icon: Home, allowedRoles: ['admin'] },
-  { id: 'teachers', label_ar: 'المعلمون', label_en: 'Teachers', icon: GraduationCap, allowedRoles: ['admin'] },
+const ADMIN_CONSOLIDATED_TABS: NavTab[] = [
+  { id: 'overview', label_ar: 'نظرة عامة ودليل الإدارة', label_en: 'Overview & Guide', icon: Home, allowedRoles: ['admin'] },
   { id: 'admissions', label_ar: 'طلبات التقديم', label_en: 'Admissions', icon: UserPlus, allowedRoles: ['admin'] },
-  { id: 'community', label_ar: 'التعليقات والمقترحات', label_en: 'Reviews & Ideas', icon: MessageSquare, allowedRoles: ['admin'] },
-  { id: 'legal', label_ar: 'الشروط والخصوصية', label_en: 'Legal Docs', icon: Scale, allowedRoles: ['admin'] },
-  { id: 'audit', label_ar: 'سجل العمليات', label_en: 'Audit Logs', icon: History, allowedRoles: ['admin'] },
-  { id: 'settings', label_ar: 'الإعدادات والأدوار', label_en: 'Settings & Roles', icon: Settings, allowedRoles: ['admin'] },
+  { id: 'students', label_ar: 'الطلاب ولوحة الشرف', label_en: 'Students & Honor Roll', icon: Users, allowedRoles: ['admin'] },
+  { id: 'teachers', label_ar: 'المعلمون والرواتب', label_en: 'Teachers & Payroll', icon: GraduationCap, allowedRoles: ['admin'] },
+  { id: 'courses', label_ar: 'الكورسات والفيديو والألعاب', label_en: 'Courses, Videos & Games', icon: BookOpen, allowedRoles: ['admin'] },
+  { id: 'exams', label_ar: 'الامتحانات والشهادات', label_en: 'Exams & Certificates', icon: FileCheck, allowedRoles: ['admin'] },
+  { id: 'announcements', label_ar: 'الإعلانات وآراء الأعضاء', label_en: 'Announcements & Reviews', icon: Megaphone, allowedRoles: ['admin'] },
+  { id: 'settings', label_ar: 'الإعدادات والأمان والسياسات', label_en: 'Settings & Security', icon: Settings, allowedRoles: ['admin'] },
 ];
 
-const ADMIN_TAB_ORDER = [
-  'overview',
-  'admissions',
-  'courses',
-  'students',
-  'honors',
-  'teachers',
-  'exams',
-  'certificates',
-  'announcements',
-  'community',
-  'payroll',
-  'games',
-  'settings',
-  'legal',
-  'audit',
-];
+function resolveAdminRoute(rawTab?: string, rawSubTab?: string): { tab: string; subTab?: string } {
+  const key = String(rawTab || 'overview').trim();
+  switch (key) {
+    case 'honors':
+      return { tab: 'students', subTab: 'honors' };
+    case 'payroll':
+      return { tab: 'teachers', subTab: 'payroll' };
+    case 'videos':
+      return { tab: 'courses', subTab: 'videos' };
+    case 'games':
+      return { tab: 'courses', subTab: 'games' };
+    case 'certificates':
+      return { tab: 'exams', subTab: 'certificates' };
+    case 'placement':
+      return { tab: 'exams', subTab: 'placement' };
+    case 'community':
+      return { tab: 'announcements', subTab: 'community' };
+    case 'legal':
+      return { tab: 'settings', subTab: 'legal' };
+    case 'audit':
+      return { tab: 'settings', subTab: 'audit' };
+    default:
+      return { tab: key, subTab: rawSubTab };
+  }
+}
 
 function getDashboardTabsForRole(role?: string): NavTab[] {
   if (role === 'admin') {
-    const adminTabs = ALL_DASHBOARD_TABS.filter((t) => t.allowedRoles.includes('admin')).map((t) => {
-      if (t.id === 'students') return { ...t, label_ar: 'الطلاب', label_en: 'Students' };
-      if (t.id === 'payroll') return { ...t, label_ar: 'الرواتب', label_en: 'Payroll' };
-      return t;
-    });
-    return adminTabs.sort((a, b) => {
-      const ia = ADMIN_TAB_ORDER.indexOf(a.id);
-      const ib = ADMIN_TAB_ORDER.indexOf(b.id);
-      return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
-    });
+    return ADMIN_CONSOLIDATED_TABS;
   }
   return ALL_DASHBOARD_TABS;
 }
@@ -229,6 +220,12 @@ function RouterContent() {
         titleEn: 'Honor Roll & Monthly Stars | Noor & Bayan Academy',
         descAr: 'تكريم الطلاب الأوائل ونجوم الشهر المتميزين في أكاديمية نور وبيان في القرآن الكريم واللغة العربية واللغات والمناهج التعليمية.',
         descEn: 'Celebrating Top Achievers and Monthly Stars at Noor & Bayan Academy across Quran, Arabic, languages, and core curricula.',
+      },
+      '/videos': {
+        titleAr: 'فيديوهات تعليمية وتوعية | أكاديمية نور وبيان',
+        titleEn: 'Educational & Awareness Videos | Noor & Bayan Academy',
+        descAr: 'شروحات تعليمية مبسطة ونصائح تربوية وتوعوية وتلاوات طلابية تُشاهد مباشرة داخل منصة أكاديمية نور وبيان.',
+        descEn: 'Curated educational lessons, parenting awareness tips, and student recitations played directly inside Noor & Bayan Academy.',
       },
       '/levels': {
         titleAr: 'المستويات والمسارات التعليمية | أكاديمية نور وبيان',
@@ -422,8 +419,14 @@ function RouterContent() {
       );
     }
 
-    const parts = path.split('/').filter(Boolean); // ['dashboard', tab?]
-    const requestedTab = parts[1] || getDefaultTabForRole(user.role);
+    const parts = path.split('/').filter(Boolean); // ['dashboard', tab?, subTab?]
+    const rawRequestedTab = parts[1] || getDefaultTabForRole(user.role);
+    const rawRequestedSubTab = parts[2];
+    const resolvedAdminRoute =
+      user.role === 'admin'
+        ? resolveAdminRoute(rawRequestedTab, rawRequestedSubTab)
+        : { tab: rawRequestedTab, subTab: rawRequestedSubTab };
+    const effectiveTab = resolvedAdminRoute.tab;
 
     const pendingAdmissionsCount = Number(adminSummary?.counts?.pendingAdmissions || 0);
     const pendingGradingCount = Number(adminSummary?.counts?.pendingGrading || 0);
@@ -433,23 +436,30 @@ function RouterContent() {
       if (user.role !== 'admin') return t;
       if (t.id === 'admissions') return { ...t, badgeCount: pendingAdmissionsCount };
       if (t.id === 'exams') return { ...t, badgeCount: pendingGradingCount };
-      if (t.id === 'community') return { ...t, badgeCount: pendingSuggestionsCount };
+      if (t.id === 'announcements') return { ...t, badgeCount: pendingSuggestionsCount };
       return t;
     });
 
     return (
       <DashboardShell
         tabs={resolvedTabs}
-        activeTab={requestedTab}
+        activeTab={effectiveTab}
         onSelectTab={(tabId) => navigate(`/dashboard/${tabId}`)}
         onNavigatePublic={navigate}
       >
         <Suspense fallback={<LoadingState variant="dashboard" />}>
           {(user.role === 'student' || user.role === 'guardian') && (
-            <StudentDashboard activeTab={requestedTab} onLaunchGame={launchGame} />
+            <StudentDashboard activeTab={effectiveTab} onLaunchGame={launchGame} />
           )}
           {user.role === 'admin' && (
-            <AdminDashboard activeTab={requestedTab} onLaunchGame={launchGame} />
+            <AdminDashboard
+              activeTab={effectiveTab}
+              requestedSubTab={resolvedAdminRoute.subTab}
+              onNavigateSection={(tabId, subTabId) =>
+                navigate(subTabId ? `/dashboard/${tabId}/${subTabId}` : `/dashboard/${tabId}`)
+              }
+              onLaunchGame={launchGame}
+            />
           )}
         </Suspense>
       </DashboardShell>
@@ -464,6 +474,7 @@ function RouterContent() {
     '/courses',
     '/teachers',
     '/honor-roll',
+    '/videos',
     '/games',
     '/community',
     '/levels',
@@ -532,6 +543,8 @@ function RouterContent() {
       {path === '/honor-roll' && (
         <HonorRollPage overview={overview} onNavigate={navigate} />
       )}
+
+      {path === '/videos' && <VideosPage onNavigate={navigate} />}
 
       {path === '/games' && (
         <GamesHubPage overview={overview} onLaunchGame={launchGame} />
