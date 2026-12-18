@@ -47,6 +47,7 @@ import {
   Camera,
   User,
   ShieldCheck,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import { ApiError, apiFetch } from '../../lib/api';
@@ -81,7 +82,7 @@ import {
   formatSuggestionStatus,
   suggestionStatusClass,
 } from '../../components/dashboard/MyCommunityPanel';
-import type { AcademySuggestion, CommunityComment, SuggestionStatus } from '../../types';
+import type { AcademySuggestion, CommunityComment, PublicStatsConfig, SuggestionStatus } from '../../types';
 
 async function readFileAsDataUrl(file: File): Promise<string> {
   return new Promise<string>((resolve, reject) => {
@@ -768,6 +769,14 @@ export function AdminDashboard({
   const [examSectionTab, setExamSectionTab] = useState<'center' | 'placement'>('center');
   const [adminReplyText, setAdminReplyText] = useState<Record<string, string>>({});
   const [sugEditState, setSugEditState] = useState<Record<string, { status: SuggestionStatus; admin_reply: string }>>({});
+  const [siteStatsDraft, setSiteStatsDraft] = useState<PublicStatsConfig>({
+    show_strip: true,
+    show_students: true,
+    show_teachers: false,
+    show_courses: true,
+    show_lessons: true,
+  });
+  const [savingSiteStats, setSavingSiteStats] = useState(false);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -1025,6 +1034,24 @@ export function AdminDashboard({
     staleTime: Infinity,
   });
   const schemaSql = schemaData?.sql || '';
+
+  const siteSettingsQuery = useQuery({
+    queryKey: queryKeys.adminSiteSettings,
+    queryFn: () => apiFetch<{ settings: PublicStatsConfig }>('/api/admin/site-settings'),
+    enabled: activeTab === 'settings',
+  });
+
+  useEffect(() => {
+    if (siteSettingsQuery.data?.settings) {
+      setSiteStatsDraft({
+        show_strip: Boolean(siteSettingsQuery.data.settings.show_strip),
+        show_students: Boolean(siteSettingsQuery.data.settings.show_students),
+        show_teachers: Boolean(siteSettingsQuery.data.settings.show_teachers),
+        show_courses: Boolean(siteSettingsQuery.data.settings.show_courses),
+        show_lessons: Boolean(siteSettingsQuery.data.settings.show_lessons),
+      });
+    }
+  }, [siteSettingsQuery.data]);
 
   const { data: communityData } = useQuery({
     queryKey: queryKeys.adminCommunity,
@@ -6009,8 +6036,131 @@ export function AdminDashboard({
     }
   };
 
+  const saveSiteStatsSettings = async () => {
+    setSavingSiteStats(true);
+    try {
+      await apiFetch('/api/admin/site-settings', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          show_strip: siteStatsDraft.show_strip,
+          show_students: siteStatsDraft.show_students,
+          show_teachers: siteStatsDraft.show_teachers,
+          show_courses: siteStatsDraft.show_courses,
+          show_lessons: siteStatsDraft.show_lessons,
+        }),
+      });
+      toast(
+        lang === 'ar'
+          ? 'تم حفظ إعدادات شريط الإحصائيات وتحديث الصفحة الرئيسية بنجاح'
+          : 'Homepage stats strip settings saved',
+        'success'
+      );
+      void qc.invalidateQueries({ queryKey: queryKeys.adminSiteSettings });
+      void qc.invalidateQueries({ queryKey: queryKeys.publicOverview });
+    } catch (err: unknown) {
+      toast(err instanceof Error ? err.message : 'Unable to save stats settings', 'error');
+    } finally {
+      setSavingSiteStats(false);
+    }
+  };
+
+  const activeStatsCount = [
+    siteStatsDraft.show_students,
+    siteStatsDraft.show_teachers,
+    siteStatsDraft.show_courses,
+    siteStatsDraft.show_lessons,
+  ].filter(Boolean).length;
+
   return (
     <div className="space-y-6">
+      <Card className="p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <SlidersHorizontal className="w-5 h-5 text-[#C98A1E]" />
+              <h3 className="text-base font-extrabold">
+                {lang === 'ar' ? 'التحكم في شريط إحصائيات الصفحة الرئيسية' : 'Homepage Stats Strip Controls'}
+              </h3>
+            </div>
+            <p className="text-xs text-slate-500">
+              {lang === 'ar'
+                ? 'يمكنك إظهار أو إخفاء الشريط بالكامل أو اختيار الإحصائيات التي تناسب المرحلة الحالية للأكاديمية.'
+                : 'Show or hide the public stats strip entirely, or select individual counters to display.'}
+            </p>
+          </div>
+          <label className="inline-flex items-center gap-2.5 rounded-xl border border-[#D6CDB4] dark:border-[#294A7D] bg-[#FAF8F3] dark:bg-[#13284A] px-3.5 py-2 text-xs font-extrabold cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={siteStatsDraft.show_strip}
+              onChange={(e) => setSiteStatsDraft((prev) => ({ ...prev, show_strip: e.target.checked }))}
+              className="w-4 h-4 accent-[#0F766E]"
+            />
+            <span>{lang === 'ar' ? 'إظهار الشريط في الرئيسية' : 'Show Strip on Homepage'}</span>
+          </label>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          {[
+            { key: 'show_students' as const, labelAr: 'عدد الطلاب', labelEn: 'Active Students Count' },
+            { key: 'show_teachers' as const, labelAr: 'عدد المعلمين', labelEn: 'Certified Teachers Count' },
+            { key: 'show_courses' as const, labelAr: 'عدد الحلقات والدورات', labelEn: 'Courses Count' },
+            { key: 'show_lessons' as const, labelAr: 'عدد الحصص المجدولة', labelEn: 'Scheduled Lessons Count' },
+          ].map((item) => {
+            const enabled = siteStatsDraft[item.key];
+            return (
+              <label
+                key={item.key}
+                className={`flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-bold cursor-pointer transition-colors ${
+                  !siteStatsDraft.show_strip
+                    ? 'opacity-50 border-[#E5DEC9] dark:border-[#233C63] bg-[#FAF8F3] dark:bg-[#091529]'
+                    : enabled
+                    ? 'border-[#0F766E] bg-[#0F766E]/10 text-[#0F213E] dark:text-[#F8F5EC]'
+                    : 'border-[#E5DEC9] dark:border-[#233C63] bg-[#FAF8F3] dark:bg-[#13284A] text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                <span>{lang === 'ar' ? item.labelAr : item.labelEn}</span>
+                <input
+                  type="checkbox"
+                  disabled={!siteStatsDraft.show_strip}
+                  checked={enabled}
+                  onChange={(e) => setSiteStatsDraft((prev) => ({ ...prev, [item.key]: e.target.checked }))}
+                  className="w-4 h-4 accent-[#0F766E]"
+                />
+              </label>
+            );
+          })}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <span className="text-xs text-slate-500">
+            {!siteStatsDraft.show_strip || activeStatsCount === 0
+              ? lang === 'ar'
+                ? 'الشريط مخفي حالياً ولن يظهر في الصفحة الرئيسية.'
+                : 'The strip is currently hidden from the homepage.'
+              : lang === 'ar'
+              ? `سيتم عرض ${activeStatsCount} من أصل 4 إحصائيات بتوزيع متوازن.`
+              : `Displaying ${activeStatsCount} of 4 counters in a balanced grid.`}
+          </span>
+          <PrimaryButton
+            type="button"
+            disabled={savingSiteStats}
+            onClick={() => void saveSiteStatsSettings()}
+            className="text-xs"
+          >
+            <CheckCircle2 className="w-4 h-4" />
+            <span>
+              {savingSiteStats
+                ? lang === 'ar'
+                  ? 'جاري الحفظ...'
+                  : 'Saving...'
+                : lang === 'ar'
+                ? 'حفظ إعدادات الشريط'
+                : 'Save Strip Settings'}
+            </span>
+          </PrimaryButton>
+        </div>
+      </Card>
+
       <div className="flex items-center gap-2 text-xs font-semibold text-[#0F766E] dark:text-[#2DD4BF]">
         <ShieldAlert className="w-4 h-4" />
         <span>

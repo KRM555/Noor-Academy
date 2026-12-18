@@ -38,6 +38,7 @@ export const queryKeys = {
   adminCourseWorkspace: (courseId: number | null) =>
     ['admin', 'course-workspace', courseId ?? 'none'] as const,
   adminLaunchStatus: ['admin', 'launch-status'] as const,
+  adminSiteSettings: ['admin', 'site-settings'] as const,
   adminSchema: ['admin', 'supabase-schema'] as const,
   publicComments: ['public', 'comments'] as const,
   publicSuggestions: ['public', 'suggestions'] as const,

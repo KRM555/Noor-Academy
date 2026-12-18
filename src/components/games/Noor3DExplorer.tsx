@@ -2,9 +2,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { ArrowLeft, ChevronDown, ChevronUp, Sun, Moon, Volume2, VolumeX, Compass } from 'lucide-react';
+import { ArrowLeft, ChevronDown, ChevronUp, Sun, Moon, Volume2, VolumeX, Compass, Target } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
-import { soundFX } from '../../lib/audio';
+import { soundFX, speakArabic } from '../../lib/audio';
 import { apiFetch } from '../../lib/api';
 
 interface LetterNodeInfo {
@@ -17,12 +17,18 @@ interface LetterNodeInfo {
 }
 
 const LETTER_NODES: LetterNodeInfo[] = [
-  { letter: 'أ', nameAr: 'الألف', nameEn: 'Alif', makhrajAr: 'الجوف — يخرج بامتداد الصوت من الفم والحلق', makhrajEn: 'Al-Jawf — Empty space of mouth and throat', freq: 440 },
-  { letter: 'ب', nameAr: 'الباء', nameEn: 'Baa', makhrajAr: 'الشفتان — بانطباقهما بلطف', makhrajEn: 'Both lips gently closing together', freq: 493.88 },
-  { letter: 'ج', nameAr: 'الجيم', nameEn: 'Jeem', makhrajAr: 'وسط اللسان مع ما يحاذيه من الحنك الأعلى', makhrajEn: 'Middle tongue against the upper palate', freq: 523.25 },
-  { letter: 'د', nameAr: 'الدال', nameEn: 'Daal', makhrajAr: 'طرف اللسان مع أصول الثنايا العليا', makhrajEn: 'Tip of tongue against upper front teeth roots', freq: 587.33 },
-  { letter: 'ر', nameAr: 'الراء', nameEn: 'Raa', makhrajAr: 'طرف اللسان مائلاً إلى ظهره قليلاً', makhrajEn: 'Tip of tongue lightly curved toward upper gum', freq: 659.25 },
-  { letter: 'م', nameAr: 'الميم', nameEn: 'Meem', makhrajAr: 'الشفتان مع غنة لطيفة من الخيشوم', makhrajEn: 'Both lips with gentle nasal resonance', freq: 783.99 },
+  { letter: 'أ', nameAr: 'الألف', nameEn: 'Alif', makhrajAr: 'الجوف — يخرج بامتداد الصوت من الفم والحلق', makhrajEn: 'Al-Jawf — Empty space of mouth & throat', freq: 440 },
+  { letter: 'ع', nameAr: 'العين', nameEn: 'Ayn', makhrajAr: 'وسط الحلق — مخرج صافٍ معتدل', makhrajEn: 'Middle throat — clear smooth articulation', freq: 466.16 },
+  { letter: 'ح', nameAr: 'الحاء', nameEn: 'Haa', makhrajAr: 'وسط الحلق — مهموس رخو', makhrajEn: 'Middle throat — soft breathy sound', freq: 493.88 },
+  { letter: 'ق', nameAr: 'القاف', nameEn: 'Qaf', makhrajAr: 'أقصى اللسان مع الحنك اللحمي', makhrajEn: 'Deepest tongue against soft palate', freq: 523.25 },
+  { letter: 'ج', nameAr: 'الجيم', nameEn: 'Jeem', makhrajAr: 'وسط اللسان مع الحنك الأعلى', makhrajEn: 'Middle tongue against upper palate', freq: 554.37 },
+  { letter: 'ض', nameAr: 'الضاد', nameEn: 'Dad', makhrajAr: 'إحدى حافتي اللسان مع الأضراس العليا', makhrajEn: 'Side edge of tongue against upper molars', freq: 587.33 },
+  { letter: 'ل', nameAr: 'اللام', nameEn: 'Laam', makhrajAr: 'أدنى حافة اللسان إلى منتهى طرفه', makhrajEn: 'Front edges of tongue toward upper gums', freq: 622.25 },
+  { letter: 'ر', nameAr: 'الراء', nameEn: 'Raa', makhrajAr: 'طرف اللسان مائلاً إلى ظهره قليلاً', makhrajEn: 'Tip of tongue lightly curved to upper gum', freq: 659.25 },
+  { letter: 'د', nameAr: 'الدال', nameEn: 'Daal', makhrajAr: 'طرف اللسان مع أصول الثنايا العليا', makhrajEn: 'Tip of tongue against upper front teeth roots', freq: 698.46 },
+  { letter: 'ف', nameAr: 'الفاء', nameEn: 'Faa', makhrajAr: 'باطن الشفة السفلى مع أطراف الثنايا العليا', makhrajEn: 'Inner lower lip with upper front teeth', freq: 739.99 },
+  { letter: 'ب', nameAr: 'الباء', nameEn: 'Baa', makhrajAr: 'الشفتان — بانطباقهما بلطف', makhrajEn: 'Both lips gently closing together', freq: 783.99 },
+  { letter: 'م', nameAr: 'الميم', nameEn: 'Meem', makhrajAr: 'الشفتان مع غنة لطيفة من الخيشوم', makhrajEn: 'Both lips with gentle nasal resonance', freq: 830.61 },
 ];
 
 const _vec3 = new THREE.Vector3();
@@ -76,7 +82,7 @@ function createStoneBumpTexture(): THREE.CanvasTexture {
 }
 
 export function Noor3DExplorer({ onExit }: { onExit: () => void }) {
-  const { lang, user } = useApp();
+  const { lang, user, toast } = useApp();
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [selectedLetter, setSelectedLetter] = useState<LetterNodeInfo>(LETTER_NODES[0]);
   const [sceneMode, setSceneMode] = useState<'night' | 'day'>('night');
@@ -85,12 +91,20 @@ export function Noor3DExplorer({ onExit }: { onExit: () => void }) {
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [muted, setMuted] = useState(soundFX.muted);
 
+  // Interactive Challenge Mode
+  const [challengeMode, setChallengeMode] = useState(false);
+  const [challengeTarget, setChallengeTarget] = useState<LetterNodeInfo>(LETTER_NODES[3]);
+  const [challengeScore, setChallengeScore] = useState(0);
+
   const stateRef = useRef({
     sceneMode: 'night' as 'night' | 'day',
     orbitActive: true,
     exploded: false,
-    camPreset: 'default' as 'default' | 'top' | 'closeup',
     inspectedCount: 0,
+    challengeMode: false,
+    challengeTargetLetter: LETTER_NODES[3].letter,
+    challengeScore: 0,
+    onSelect: (_chosen: LetterNodeInfo) => {},
   });
 
   useEffect(() => {
@@ -104,6 +118,65 @@ export function Noor3DExplorer({ onExit }: { onExit: () => void }) {
   useEffect(() => {
     stateRef.current.exploded = exploded;
   }, [exploded]);
+
+  useEffect(() => {
+    stateRef.current.challengeMode = challengeMode;
+    stateRef.current.challengeTargetLetter = challengeTarget.letter;
+    stateRef.current.challengeScore = challengeScore;
+  }, [challengeMode, challengeTarget, challengeScore]);
+
+  useEffect(() => {
+    stateRef.current.onSelect = (chosen: LetterNodeInfo) => {
+      setSelectedLetter(chosen);
+      soundFX.playTone(chosen.freq, 0.22, 'triangle', 0.1);
+      speakArabic(chosen.nameAr, 0.88);
+      stateRef.current.inspectedCount += 1;
+
+      if (stateRef.current.challengeMode) {
+        if (chosen.letter === stateRef.current.challengeTargetLetter) {
+          soundFX.playSuccess();
+          const nextScore = stateRef.current.challengeScore + 40;
+          setChallengeScore(nextScore);
+          const others = LETTER_NODES.filter((n) => n.letter !== chosen.letter);
+          const nextTarget = others[Math.floor(Math.random() * others.length)];
+          setChallengeTarget(nextTarget);
+          toast(
+            lang === 'ar' ? `ممتاز! أصبت ${chosen.nameAr} (+40 نقطة)` : `Great! Found ${chosen.nameEn} (+40 pts)`,
+            'success'
+          );
+          if (user?.role === 'student') {
+            apiFetch('/api/student/games/progress', {
+              method: 'POST',
+              body: JSON.stringify({
+                game_slug: 'noor-3d-lantern',
+                score: nextScore,
+                stars: Math.min(9, Math.max(2, Math.floor(nextScore / 40))),
+                completed_levels: nextScore >= 160 ? 2 : 1,
+              }),
+            }).catch(() => {});
+          }
+        } else {
+          soundFX.playError();
+          toast(
+            lang === 'ar'
+              ? `هذا حرف ${chosen.nameAr} — ابحث عن الحرف المطلوب في التحدي`
+              : `That is ${chosen.nameEn} — keep looking for the target letter`,
+            'info'
+          );
+        }
+      } else if (user?.role === 'student') {
+        apiFetch('/api/student/games/progress', {
+          method: 'POST',
+          body: JSON.stringify({
+            game_slug: 'noor-3d-lantern',
+            score: Math.min(300, stateRef.current.inspectedCount * 30),
+            stars: Math.min(6, Math.max(1, Math.floor(stateRef.current.inspectedCount / 2))),
+            completed_levels: 1,
+          }),
+        }).catch(() => {});
+      }
+    };
+  }, [lang, toast, user]);
 
   useEffect(() => {
     const container = mountRef.current;
@@ -146,17 +219,16 @@ export function Noor3DExplorer({ onExit }: { onExit: () => void }) {
     pmremGenerator.dispose();
 
     const camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 100);
-    camera.position.set(0, 3.2, 8.2);
+    camera.position.set(0, 3.6, 9.2);
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = !isSoftwareGl;
     controls.dampingFactor = 0.06;
-    controls.target.set(0, 1.8, 0);
-    controls.minDistance = 4;
-    controls.maxDistance = 15;
+    controls.target.set(0, 1.9, 0);
+    controls.minDistance = 4.2;
+    controls.maxDistance = 16;
     controls.maxPolarAngle = Math.PI * 0.48;
 
-    // 3-Point Studio Rig
     const hemiLight = new THREE.HemisphereLight('#B8D4FF', '#2A1E12', 0.75);
     scene.add(hemiLight);
 
@@ -180,7 +252,6 @@ export function Noor3DExplorer({ onExit }: { onExit: () => void }) {
     lanternPointLight.position.set(0, 2.0, 0);
     scene.add(lanternPointLight);
 
-    // Ground Courtyard Floor with procedural bump
     const stoneBump = createStoneBumpTexture();
     const floorGeo = new THREE.CylinderGeometry(18, 18, 0.2, 48);
     const floorMat = new THREE.MeshStandardMaterial({
@@ -195,7 +266,6 @@ export function Noor3DExplorer({ onExit }: { onExit: () => void }) {
     floorMesh.receiveShadow = true;
     scene.add(floorMesh);
 
-    // Contact shadow plane beneath pedestal
     const shadowCanvas = document.createElement('canvas');
     shadowCanvas.width = 128;
     shadowCanvas.height = 128;
@@ -214,7 +284,6 @@ export function Noor3DExplorer({ onExit }: { onExit: () => void }) {
     contactPlane.position.y = 0.02;
     scene.add(contactPlane);
 
-    // Materials library (varied roughness & metalness across adjacent parts)
     const brassMat = new THREE.MeshPhysicalMaterial({
       color: '#D99B26',
       metalness: 0.92,
@@ -245,30 +314,25 @@ export function Noor3DExplorer({ onExit }: { onExit: () => void }) {
       ior: 1.52,
     });
 
-    // Composite Model 1: Stepped Stone Pedestal + Brass Islamic Lantern (Fanoos) (8 parts)
     const lanternGroup = new THREE.Group();
     scene.add(lanternGroup);
 
-    // Part 1: Pedestal base (grounded flush at y = 0)
     const pedBase = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.35, 0.35, 8), stoneMat);
     pedBase.position.y = 0.175;
     pedBase.castShadow = true;
     pedBase.receiveShadow = true;
     lanternGroup.add(pedBase);
 
-    // Part 2: Pedestal column
     const pedCol = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.9, 0.55, 8), darkBronzeMat);
     pedCol.position.y = 0.625;
     pedCol.castShadow = true;
     lanternGroup.add(pedCol);
 
-    // Part 3: Lantern lower brass tray
     const lanternBase = new THREE.Mesh(new THREE.CylinderGeometry(0.72, 0.82, 0.18, 8), brassMat);
     lanternBase.position.y = 0.99;
     lanternBase.castShadow = true;
     lanternGroup.add(lanternBase);
 
-    // Part 4: Glowing glass chamber (LatheGeometry)
     const glassPts = [
       new THREE.Vector2(0.01, 0),
       new THREE.Vector2(0.42, 0.05),
@@ -281,7 +345,6 @@ export function Noor3DExplorer({ onExit }: { onExit: () => void }) {
     glassMesh.position.y = 1.08;
     lanternGroup.add(glassMesh);
 
-    // Part 5: 8 Structural brass ribs around the glass (grouped)
     const cageGroup = new THREE.Group();
     cageGroup.position.y = 1.08;
     const ribGeo = new THREE.CylinderGeometry(0.035, 0.035, 1.24, 8);
@@ -294,7 +357,6 @@ export function Noor3DExplorer({ onExit }: { onExit: () => void }) {
     }
     lanternGroup.add(cageGroup);
 
-    // Part 6: Brass dome roof (LatheGeometry)
     const domePts = [
       new THREE.Vector2(0.66, 0),
       new THREE.Vector2(0.62, 0.15),
@@ -307,12 +369,10 @@ export function Noor3DExplorer({ onExit }: { onExit: () => void }) {
     domeMesh.castShadow = true;
     lanternGroup.add(domeMesh);
 
-    // Part 7: Finial ring (TorusGeometry)
     const ringMesh = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.03, 10, 24), brassMat);
     ringMesh.position.y = 3.28;
     lanternGroup.add(ringMesh);
 
-    // Part 8: Crescent Moon atop the lantern (ExtrudeGeometry with bevel)
     const crescentShape = new THREE.Shape();
     crescentShape.absarc(0, 0, 0.28, -Math.PI * 0.65, Math.PI * 0.65, false);
     crescentShape.absarc(0.12, 0, 0.22, Math.PI * 0.58, -Math.PI * 0.58, true);
@@ -328,7 +388,6 @@ export function Noor3DExplorer({ onExit }: { onExit: () => void }) {
     crescentMesh.position.set(0, 3.65, 0);
     lanternGroup.add(crescentMesh);
 
-    // Instanced stars in the dome sky
     const starCount = 120;
     const starGeo = new THREE.OctahedronGeometry(0.05, 0);
     const starMat = new THREE.MeshStandardMaterial({ color: '#FFE599', emissive: '#D99B26', emissiveIntensity: 0.8 });
@@ -347,10 +406,9 @@ export function Noor3DExplorer({ onExit }: { onExit: () => void }) {
     starInstances.computeBoundingSphere();
     scene.add(starInstances);
 
-    // Orbiting Arabic Letter Plaques (Interactive via Raycasting on Layer 1)
     const maxAniso = renderer.capabilities.getMaxAnisotropy();
     const orbitGroup = new THREE.Group();
-    orbitGroup.position.y = 1.95;
+    orbitGroup.position.y = 2.05;
     scene.add(orbitGroup);
 
     const plaqueMeshes: THREE.Mesh[] = [];
@@ -363,11 +421,19 @@ export function Noor3DExplorer({ onExit }: { onExit: () => void }) {
 
       const plaqueGroup = new THREE.Group();
       const angle = (idx / LETTER_NODES.length) * Math.PI * 2;
-      plaqueGroup.position.set(Math.cos(angle) * 2.85, Math.sin(idx * 1.1) * 0.35, Math.sin(angle) * 2.85);
+      const radius = idx % 2 === 0 ? 3.25 : 3.75;
+      plaqueGroup.position.set(Math.cos(angle) * radius, (idx % 2 === 0 ? 0.35 : -0.35), Math.sin(angle) * radius);
 
       const frame = new THREE.Mesh(
-        new THREE.BoxGeometry(0.86, 0.86, 0.08),
-        [brassMat, brassMat, brassMat, brassMat, new THREE.MeshStandardMaterial({ map: tex, roughness: 0.35 }), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.35 })]
+        new THREE.BoxGeometry(0.84, 0.84, 0.08),
+        [
+          brassMat,
+          brassMat,
+          brassMat,
+          brassMat,
+          new THREE.MeshStandardMaterial({ map: tex, roughness: 0.35 }),
+          new THREE.MeshStandardMaterial({ map: tex, roughness: 0.35 }),
+        ]
       );
       frame.userData = { letterIndex: idx };
       frame.layers.enable(1);
@@ -376,7 +442,6 @@ export function Noor3DExplorer({ onExit }: { onExit: () => void }) {
       orbitGroup.add(plaqueGroup);
     });
 
-    // Raycaster for interactive plaque clicks
     const raycaster = new THREE.Raycaster();
     raycaster.layers.set(1);
     const pointer = new THREE.Vector2();
@@ -391,20 +456,7 @@ export function Noor3DExplorer({ onExit }: { onExit: () => void }) {
         const idx = hits[0].object.userData.letterIndex as number;
         const chosen = LETTER_NODES[idx];
         if (chosen) {
-          setSelectedLetter(chosen);
-          soundFX.playTone(chosen.freq, 0.22, 'triangle', 0.1);
-          stateRef.current.inspectedCount += 1;
-          if (user?.role === 'student') {
-            apiFetch('/api/student/games/progress', {
-              method: 'POST',
-              body: JSON.stringify({
-                game_slug: 'noor-3d-lantern',
-                score: Math.min(300, stateRef.current.inspectedCount * 35),
-                stars: Math.min(6, Math.max(1, stateRef.current.inspectedCount)),
-                completed_levels: 1,
-              }),
-            }).catch(() => {});
-          }
+          stateRef.current.onSelect(chosen);
         }
       }
     };
@@ -447,7 +499,6 @@ export function Noor3DExplorer({ onExit }: { onExit: () => void }) {
       const dt = Math.min(clock.getDelta(), 0.05);
       const elapsed = clock.getElapsedTime();
 
-      // Smooth day/night atmosphere transition
       const isNight = stateRef.current.sceneMode === 'night';
       const targetBg = isNight ? nightBg : dayBg;
       (scene.background as THREE.Color).lerp(targetBg, 1 - Math.exp(-5 * dt));
@@ -458,20 +509,19 @@ export function Noor3DExplorer({ onExit }: { onExit: () => void }) {
       lanternPointLight.intensity = THREE.MathUtils.damp(lanternPointLight.intensity, isNight ? 5.2 : 1.4, 5, dt);
       keyLight.intensity = THREE.MathUtils.damp(keyLight.intensity, isNight ? 2.1 : 3.2, 5, dt);
 
-      // Exploded view spring/damp separation of lantern parts
       const exp = stateRef.current.exploded ? 1 : 0;
       domeMesh.position.y = THREE.MathUtils.damp(domeMesh.position.y, 2.28 + exp * 0.85, 6, dt);
       ringMesh.position.y = THREE.MathUtils.damp(ringMesh.position.y, 3.28 + exp * 1.15, 6, dt);
       crescentMesh.position.y = THREE.MathUtils.damp(crescentMesh.position.y, 3.65 + exp * 1.35, 6, dt);
       glassMesh.position.y = THREE.MathUtils.damp(glassMesh.position.y, 1.08 + exp * 0.35, 6, dt);
 
-      // Orbit plaques & billboard toward camera
       if (stateRef.current.orbitActive) {
-        orbitGroup.rotation.y += dt * 0.28;
+        orbitGroup.rotation.y += dt * 0.22;
       }
       crescentMesh.rotation.y = elapsed * 0.6;
       plaqueMeshes.forEach((mesh, i) => {
-        mesh.parent!.position.y = Math.sin(elapsed * 1.4 + i) * 0.16;
+        const baseY = i % 2 === 0 ? 0.35 : -0.35;
+        mesh.parent!.position.y = baseY + Math.sin(elapsed * 1.3 + i) * 0.14;
         _vec3.copy(camera.position);
         mesh.lookAt(_vec3);
       });
@@ -493,6 +543,7 @@ export function Noor3DExplorer({ onExit }: { onExit: () => void }) {
     }
 
     return () => {
+      soundFX.stopSpeech();
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
       window.removeEventListener('resize', onResize);
@@ -512,35 +563,66 @@ export function Noor3DExplorer({ onExit }: { onExit: () => void }) {
         container.removeChild(renderer.domElement);
       }
     };
-  }, [user]);
+  }, []);
+
+  const toggleMute = () => {
+    const nextMuted = !muted;
+    soundFX.muted = nextMuted;
+    if (nextMuted) soundFX.stopSpeech();
+    setMuted(nextMuted);
+  };
 
   return (
     <div className="fixed inset-0 z-50 bg-[#091529] overflow-hidden">
-      {/* Isolated WebGL mount container */}
       <div ref={mountRef} className="w-full h-full" />
 
       {/* Minimal Top Bar */}
-      <div className="absolute top-4 inset-x-4 flex items-center justify-between pointer-events-none">
+      <div className="absolute top-4 inset-x-4 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
         <button
-          onClick={onExit}
+          onClick={() => {
+            soundFX.stopSpeech();
+            onExit();
+          }}
           className="pointer-events-auto inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold bg-[#0F213E] text-[#F8F5EC] border border-[#294A7D] hover:bg-[#162C4E] cursor-pointer"
         >
           <ArrowLeft className="w-4 h-4 rtl:rotate-180" />
           <span>{lang === 'ar' ? 'العودة للأكاديمية' : 'Exit 3D Observatory'}</span>
         </button>
 
-        <div className="pointer-events-auto rounded-xl px-4 py-2 bg-[#0F213E] text-[#F8F5EC] border border-[#294A7D] text-sm font-semibold">
-          {selectedLetter.letter} — {lang === 'ar' ? selectedLetter.nameAr : selectedLetter.nameEn}
-          <span className="mx-2 text-slate-400">·</span>
-          <span className="text-xs font-normal text-teal-300">
-            {lang === 'ar' ? selectedLetter.makhrajAr : selectedLetter.makhrajEn}
-          </span>
-        </div>
+        {challengeMode ? (
+          <div className="pointer-events-auto rounded-xl px-4 py-2 bg-[#C98A1E] text-white border border-amber-300/60 text-sm font-bold flex items-center gap-3">
+            <Target className="w-4 h-4 shrink-0" />
+            <span>
+              {lang === 'ar'
+                ? `ابحث واضغط على حرف: ${challengeTarget.nameAr} (${challengeTarget.letter})`
+                : `Find & click: ${challengeTarget.nameEn} (${challengeTarget.letter})`}
+            </span>
+            <span className="font-mono-tabular bg-black/20 px-2 py-0.5 rounded-lg text-xs">★ {challengeScore}</span>
+          </div>
+        ) : (
+          <div className="pointer-events-auto rounded-xl px-4 py-2 bg-[#0F213E] text-[#F8F5EC] border border-[#294A7D] text-sm font-semibold flex items-center gap-2">
+            <span>
+              {selectedLetter.letter} — {lang === 'ar' ? selectedLetter.nameAr : selectedLetter.nameEn}
+            </span>
+            <span className="text-slate-400">·</span>
+            <span className="text-xs font-normal text-teal-300">
+              {lang === 'ar' ? selectedLetter.makhrajAr : selectedLetter.makhrajEn}
+            </span>
+            <button
+              type="button"
+              onClick={() => speakArabic(selectedLetter.nameAr, 0.85)}
+              className="p-1 rounded-lg bg-white/10 hover:bg-white/20 text-amber-300 cursor-pointer"
+              title={lang === 'ar' ? 'استمع للنطق' : 'Pronounce'}
+            >
+              <Volume2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
       </div>
 
-      {/* Collapsible Bottom Control Dock (Zero side-panel occlusion, no backdrop-filter over WebGL) */}
+      {/* Collapsible Bottom Control Dock */}
       <div
-        className={`fixed bottom-4 left-1/2 -translate-x-1/2 w-[min(780px,94vw)] transition-transform duration-200 ${
+        className={`fixed bottom-4 left-1/2 -translate-x-1/2 w-[min(860px,94vw)] transition-transform duration-200 ${
           dockCollapsed ? 'translate-y-[calc(100%-36px)]' : 'translate-y-0'
         }`}
       >
@@ -554,7 +636,27 @@ export function Noor3DExplorer({ onExit }: { onExit: () => void }) {
           </button>
         </div>
 
-        <div className="rounded-2xl bg-[#0F213E] border border-[#294A7D] p-3 flex flex-wrap items-center justify-center gap-2.5 text-xs font-semibold text-[#F8F5EC]">
+        <div className="rounded-2xl bg-[#0F213E] border border-[#294A7D] p-3 flex flex-wrap items-center justify-center gap-2 text-xs font-semibold text-[#F8F5EC]">
+          <button
+            onClick={() => {
+              const next = !challengeMode;
+              setChallengeMode(next);
+              if (next) {
+                const rand = LETTER_NODES[Math.floor(Math.random() * LETTER_NODES.length)];
+                setChallengeTarget(rand);
+                speakArabic(`أين حرف ${rand.nameAr}`, 0.88);
+              }
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 border cursor-pointer ${
+              challengeMode
+                ? 'bg-[#0F766E] border-teal-400 text-white'
+                : 'bg-[#162C4E] hover:bg-[#1E3B68] border-[#294A7D]'
+            }`}
+          >
+            <Target className="w-4 h-4 text-amber-300" />
+            <span>{challengeMode ? (lang === 'ar' ? 'إيقاف التحدي' : 'Exit Challenge') : (lang === 'ar' ? 'تحدي العثور على الحرف' : 'Find Letter Challenge')}</span>
+          </button>
+
           <button
             onClick={() => setSceneMode((m) => (m === 'night' ? 'day' : 'night'))}
             className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 bg-[#162C4E] hover:bg-[#1E3B68] border border-[#294A7D] cursor-pointer"
@@ -579,23 +681,16 @@ export function Noor3DExplorer({ onExit }: { onExit: () => void }) {
                 : 'bg-[#162C4E] hover:bg-[#1E3B68] border-[#294A7D]'
             }`}
           >
-            <span>{exploded ? (lang === 'ar' ? 'تجميع الفانوس' : 'Assemble Lantern') : (lang === 'ar' ? 'تفكيك أجزاء الفانوس' : 'Explode Parts')}</span>
+            <span>{exploded ? (lang === 'ar' ? 'تجميع الفانوس' : 'Assemble Lantern') : (lang === 'ar' ? 'تفكيك الفانوس' : 'Explode Parts')}</span>
           </button>
 
           <button
-            onClick={() => {
-              soundFX.muted = !muted;
-              setMuted(!muted);
-            }}
+            onClick={toggleMute}
             className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 bg-[#162C4E] hover:bg-[#1E3B68] border border-[#294A7D] cursor-pointer"
           >
             {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
             <span>{muted ? (lang === 'ar' ? 'كتم' : 'Muted') : (lang === 'ar' ? 'صوت' : 'Audio')}</span>
           </button>
-
-          <span className="text-slate-300 px-2">
-            {lang === 'ar' ? 'اضغط على أي حرف للتعرف على مخرجه' : 'Click any orbiting letter to inspect'}
-          </span>
         </div>
       </div>
     </div>

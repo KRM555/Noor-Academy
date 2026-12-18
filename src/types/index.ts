@@ -140,6 +140,15 @@ export interface StudentHonorPrivacy {
   updated_at?: string | null;
 }
 
+export interface PublicStatsConfig {
+  show_strip: boolean;
+  show_students: boolean;
+  show_teachers: boolean;
+  show_courses: boolean;
+  show_lessons: boolean;
+  updated_at?: string;
+}
+
 export interface PublicOverview {
   stats: {
     students: number;
@@ -147,6 +156,7 @@ export interface PublicOverview {
     courses: number;
     lessons: number;
   };
+  statsConfig?: PublicStatsConfig;
   courses: Course[];
   teachers: Teacher[];
   levels: Level[];

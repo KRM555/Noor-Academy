@@ -83,6 +83,8 @@ import {
   saveStudentPrivacy,
   deleteStudentPrivacy,
   savePollResponse,
+  getSiteSettings,
+  saveSiteSettings,
   type LessonMetaRecord,
   type HonorRollRecord,
   type StudentPrivacyRecord,
@@ -1762,6 +1764,102 @@ function invalidateOverviewCache(): void {
   invalidateDashboardCaches();
 }
 
+let catalogGamesSyncPromise: Promise<void> | null = null;
+
+const CATALOG_GAMES: Array<{
+  slug: string;
+  title_ar: string;
+  title_en: string;
+  description_ar: string;
+  description_en: string;
+  category: 'letters' | 'numbers' | 'memorization' | '3d_explorer';
+}> = [
+  {
+    slug: 'noor-letters',
+    title_ar: 'صائد الحروف والحركات',
+    title_en: 'Noor Letters & Harakat',
+    description_ar: 'تحدي نطق وتمييز الحروف العربية بالحركات والمدود والتنوين مع النطق الصوتي السريع.',
+    description_en: 'Interactive Arabic letters, vowel marks, and audio phonics challenge.',
+    category: 'letters',
+  },
+  {
+    slug: 'quran-memory',
+    title_ar: 'ذاكرة السور والآيات',
+    title_en: 'Surah & Ayah Memory',
+    description_ar: 'مطابقة اسم السورة بأول آية فيها من قصار السور عبر ثلاثة مستويات متدرجة.',
+    description_en: 'Match short Quranic Surahs with their opening verses across three tiers.',
+    category: 'memorization',
+  },
+  {
+    slug: 'noor-3d-lantern',
+    title_ar: 'فانوس المخارج ثلاثي الأبعاد',
+    title_en: '3D Makharij Observatory',
+    description_ar: 'استكشف مخارج الحروف حول الفانوس ثلاثي الأبعاد مع نطق صوتي وتحدي العثور على الحرف.',
+    description_en: 'Explore 3D Arabic articulation points with spoken audio and interactive challenges.',
+    category: '3d_explorer',
+  },
+  {
+    slug: 'mental-math',
+    title_ar: 'تحدي الحساب الذهني السريع',
+    title_en: 'Mental Math Sprint',
+    description_ar: 'تدريبات جمع وطرح وضرب ذهنية سريعة بمؤقت ذكي ومكافآت الإجابات المتتالية.',
+    description_en: 'Fast mental arithmetic rounds with streak bonuses and adaptive difficulty.',
+    category: 'numbers',
+  },
+  {
+    slug: 'word-builder',
+    title_ar: 'بنّاء الكلمات والتشكيل',
+    title_en: 'Noor Word Builder',
+    description_ar: 'رتّب الحروف المشكّلة المبعثرة لتكوين كلمات عربية صحيحة على منهج نور البيان.',
+    description_en: 'Arrange scrambled Arabic vowelized tiles to build meaningful words.',
+    category: 'letters',
+  },
+  {
+    slug: 'english-vocab',
+    title_ar: 'صائد المفردات الإنجليزية',
+    title_en: 'English Vocabulary Match',
+    description_ar: 'مطابقة الكلمات الإنجليزية الشائعة بمعناها العربي ونطقها الصوتي الصحيح.',
+    description_en: 'Pair everyday English words with Arabic meanings and spoken pronunciation.',
+    category: 'memorization',
+  },
+];
+
+async function ensureCatalogGames(sb: ReturnType<typeof requireSupabaseAdmin>): Promise<void> {
+  if (!catalogGamesSyncPromise) {
+    catalogGamesSyncPromise = (async () => {
+      try {
+        const { data: existingRows } = await sb.from('games').select('id, slug');
+        const bySlug = new Map((existingRows || []).map((g: { id: number; slug: string }) => [String(g.slug), Number(g.id)]));
+        for (const item of CATALOG_GAMES) {
+          const existingId = bySlug.get(item.slug);
+          if (existingId) {
+            await sb
+              .from('games')
+              .update({
+                title_ar: item.title_ar,
+                title_en: item.title_en,
+                description_ar: item.description_ar,
+                description_en: item.description_en,
+                category: item.category,
+              })
+              .eq('id', existingId);
+          } else {
+            await insertRowSafe('games', {
+              ...item,
+              is_public_sample: true,
+              is_active: true,
+            });
+          }
+        }
+      } catch (err) {
+        console.warn('[ensureCatalogGames] sync failed:', err instanceof Error ? err.message : err);
+        catalogGamesSyncPromise = null;
+      }
+    })();
+  }
+  await catalogGamesSyncPromise;
+}
+
 app.get('/api/public/overview', asyncHandler(async (_req, res) => {
   if (overviewCache && Date.now() < overviewCache.expiresAt) {
     res.setHeader('Cache-Control', 'no-cache, must-revalidate');
@@ -1770,6 +1868,7 @@ app.get('/api/public/overview', asyncHandler(async (_req, res) => {
   }
 
   const sb = requireSupabaseAdmin();
+  await ensureCatalogGames(sb);
   const [
     studentsRes,
     teachersRes,
@@ -1782,6 +1881,7 @@ app.get('/api/public/overview', asyncHandler(async (_req, res) => {
     honorRollEntries,
     studentPhotoMetasMap,
     studentPrivaciesMap,
+    siteSettings,
   ] = await Promise.all([
     sb.from('students').select('id', { count: 'exact', head: true }).is('deleted_at', null),
     sb
@@ -1808,6 +1908,7 @@ app.get('/api/public/overview', asyncHandler(async (_req, res) => {
     listHonorRoll(sb),
     listStudentPhotoMetas(sb),
     listStudentPrivacies(sb),
+    getSiteSettings(sb),
   ]);
 
   const activeHonorEntries = honorRollEntries.filter((h) => {
@@ -1921,6 +2022,7 @@ app.get('/api/public/overview', asyncHandler(async (_req, res) => {
       courses: courses.length,
       lessons: lessonsRes.count || 0,
     },
+    statsConfig: siteSettings,
     courses,
     teachers: normalizedTeachers,
     levels: levelsRes.data || [],
@@ -3750,6 +3852,7 @@ app.get('/api/student/dashboard', authenticate, requireRole('student'), asyncHan
     sb.from('games').select('*').eq('is_active', true).order('id', { ascending: true }),
     sb.from('game_progress').select('*').eq('student_id', student.id),
     listLessonMetas(sb),
+    ensureCatalogGames(sb),
   ]);
 
   const lessons = (lessonsRes.data || [])
@@ -4110,6 +4213,7 @@ app.get('/api/family/dashboard', authenticate, requireRole('student', 'guardian'
     sb.from('game_progress').select('*').in('student_id', childIds),
     listLessonMetas(sb),
     getStudentCodeAuth(sb, primaryStudent.id),
+    ensureCatalogGames(sb),
   ]);
 
   const enrollments = (enrollRes.data || []).map((e: Record<string, unknown>) => {
@@ -4514,6 +4618,7 @@ app.post('/api/student/games/progress', authenticate, requireRole('student', 'gu
       targetStudent = data ? { id: Number(data.id) } : null;
     }
   }
+  await ensureCatalogGames(sb);
   const { data: game } = await sb.from('games').select('id').eq('slug', game_slug).maybeSingle();
 
   if (!targetStudent || !game) {
@@ -7268,7 +7373,7 @@ async function buildAdminDashboardSummaryFallback(sb: ReturnType<typeof requireS
       .is('courses.deleted_at', null),
     sb.from('admission_requests').select('id', { count: 'exact', head: true }).eq('status', 'pending'),
     sb.from('levels').select('id, code, name_ar, name_en, age_range').order('order_index', { ascending: true }).limit(100),
-    sb.from('games').select('id, slug, title_ar, title_en, category, is_active').order('id', { ascending: true }).limit(100),
+    ensureCatalogGames(sb).then(() => sb.from('games').select('id, slug, title_ar, title_en, category, is_active').order('id', { ascending: true }).limit(100)),
     sb.from('legal_documents').select('doc_type, version, title_ar, title_en, content_ar, content_en').order('id', { ascending: true }).limit(50),
     sb.from('students').select('id, full_name_ar, student_code').is('deleted_at', null).order('id', { ascending: false }).limit(500),
     sb.from('teachers').select('id, profile_id, name_ar').is('deleted_at', null).order('id', { ascending: true }).limit(500),
@@ -11459,6 +11564,37 @@ app.put('/api/admin/placement-test', authenticate, requireRole('admin'), asyncHa
   res.json({ config: saved });
 }));
 
+const siteSettingsPatchSchema = z.object({
+  show_strip: z.boolean(),
+  show_students: z.boolean(),
+  show_teachers: z.boolean(),
+  show_courses: z.boolean(),
+  show_lessons: z.boolean(),
+});
+
+app.get('/api/admin/site-settings', authenticate, requireRole('admin'), asyncHandler(async (_req, res) => {
+  const sb = requireSupabaseAdmin();
+  const settings = await getSiteSettings(sb);
+  res.json({ settings });
+}));
+
+app.patch('/api/admin/site-settings', authenticate, requireRole('admin'), asyncHandler<AuthRequest>(async (req, res) => {
+  const parsed = siteSettingsPatchSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid site stats settings payload.' });
+    return;
+  }
+  const sb = requireSupabaseAdmin();
+  const saved = await saveSiteSettings(sb, {
+    ...parsed.data,
+    updated_at: new Date().toISOString(),
+    updated_by: String(req.user!.id),
+  });
+  invalidateOverviewCache();
+  await writeAuditLog(req.user!.id, req.user!.full_name, 'UPDATE_SITE_SETTINGS', 'site_settings', 'public_stats', { ...saved });
+  res.json({ ok: true, settings: saved });
+}));
+
 app.get('/api/admin/supabase-schema', authenticate, requireRole('admin'), (_req, res) => {
   const sql = fs.readFileSync(path.resolve(process.cwd(), 'supabase_schema.sql'), 'utf8');
   res.json({ sql });
@@ -11565,6 +11701,7 @@ app.get('/sitemap.xml', asyncHandler(async (_req, res) => {
     { path: '/courses', priority: '0.9' },
     { path: '/teachers', priority: '0.8' },
     { path: '/honor-roll', priority: '0.8' },
+    { path: '/community', priority: '0.8' },
     { path: '/levels', priority: '0.8' },
     { path: '/placement', priority: '0.9' },
     { path: '/apply', priority: '0.9' },

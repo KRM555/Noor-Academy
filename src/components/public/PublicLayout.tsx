@@ -28,7 +28,8 @@ export function PublicLayout({ currentPath, onNavigate, children }: PublicLayout
     { path: '/teachers', label: t.navTeachers },
     { path: '/honor-roll', label: t.navHonorRoll },
     { path: '/games', label: t.navGames },
-    { path: '/parents', label: t.parentsCorner },
+    { path: '/community', label: t.navCommunity },
+    { path: '/parents', label: t.navParents },
     { path: '/placement', label: t.navPlacement },
     { path: '/contact', label: t.contactUs },
   ];
@@ -43,7 +44,7 @@ export function PublicLayout({ currentPath, onNavigate, children }: PublicLayout
     <div className="min-h-screen flex flex-col bg-[#FAF8F3] dark:bg-[#091529] text-[#0F213E] dark:text-[#F8F5EC]">
       {/* Clean 3-Zone Top Bar */}
       <header className="sticky top-0 z-40 border-b border-[#E5DEC9] dark:border-[#233C63] bg-[#FAF8F3]/95 dark:bg-[#091529]/95 backdrop-blur-sm">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4 lg:gap-8">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3 lg:gap-5">
           {/* Zone 1: Brand Wordmark */}
           <button
             onClick={() => go('/')}
@@ -54,7 +55,7 @@ export function PublicLayout({ currentPath, onNavigate, children }: PublicLayout
           </button>
 
           {/* Zone 2: Concise Single-Line Nav Links */}
-          <nav className="hidden lg:flex items-center gap-3 xl:gap-5 text-xs xl:text-sm font-semibold text-slate-700 dark:text-slate-200">
+          <nav className="hidden lg:flex items-center gap-2.5 xl:gap-4 text-xs xl:text-[13px] font-semibold text-slate-700 dark:text-slate-200">
             {navItems.map((item) => {
               const active = currentPath === item.path;
               return (
@@ -197,6 +198,7 @@ export function PublicLayout({ currentPath, onNavigate, children }: PublicLayout
             </h4>
             <ul className="space-y-1.5">
               <li><button onClick={() => go('/honor-roll')} className="hover:text-[#C98A1E] cursor-pointer">{t.navHonorRoll}</button></li>
+              <li><button onClick={() => go('/community')} className="hover:text-[#C98A1E] cursor-pointer">{t.navCommunity}</button></li>
               <li><button onClick={() => go('/how-it-works')} className="hover:text-[#C98A1E] cursor-pointer">{lang === 'ar' ? 'كيف نعمل بالتفصيل' : 'How It Works'}</button></li>
               <li><button onClick={() => go('/levels')} className="hover:text-[#C98A1E] cursor-pointer">{t.navLevels}</button></li>
               <li><button onClick={() => go('/parents')} className="hover:text-[#C98A1E] cursor-pointer">{t.parentsCorner}</button></li>

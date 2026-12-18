@@ -27,6 +27,7 @@ import { OFFICIAL_SITE_URL } from './lib/siteConfig';
 import type { PublicOverview } from './types';
 import { PublicLayout } from './components/public/PublicLayout';
 import { HomePage } from './pages/public/HomePage';
+import { CommunityPage } from './pages/public/CommunityPage';
 import { PlacementTestPage } from './pages/public/PlacementTestPage';
 import { AdmissionPage } from './pages/public/AdmissionPage';
 import {
@@ -59,6 +60,15 @@ const QuranMemoryGame = lazy(() =>
 );
 const Noor3DExplorer = lazy(() =>
   import('./components/games/Noor3DExplorer').then((m) => ({ default: m.Noor3DExplorer }))
+);
+const MentalMathGame = lazy(() =>
+  import('./components/games/MentalMathGame').then((m) => ({ default: m.MentalMathGame }))
+);
+const WordBuilderGame = lazy(() =>
+  import('./components/games/WordBuilderGame').then((m) => ({ default: m.WordBuilderGame }))
+);
+const EnglishVocabGame = lazy(() =>
+  import('./components/games/EnglishVocabGame').then((m) => ({ default: m.EnglishVocabGame }))
 );
 import { OfflineIndicator } from './components/ui/PWAComponents';
 import { useSupabaseRealtime } from './hooks/useSupabaseRealtime';
@@ -247,8 +257,14 @@ function RouterContent() {
       '/games': {
         titleAr: 'الألعاب التعليمية التفاعلية | أكاديمية نور وبيان',
         titleEn: 'Educational Learning Games | Noor & Bayan Academy',
-        descAr: 'ألعاب تعليمية تفاعلية وممتعة للحروف العربية وقصار السور وتنمية المهارات.',
-        descEn: 'Interactive educational games for Arabic letters, Quran memory, and joyful learning.',
+        descAr: 'ألعاب تعليمية تفاعلية للحروف العربية وقصار السور والحساب الذهني وبناء الكلمات والإنجليزية.',
+        descEn: 'Interactive educational games for Arabic letters, Quran memory, mental math, word building, and English.',
+      },
+      '/community': {
+        titleAr: 'آراء وتقييمات الأعضاء | أكاديمية نور وبيان',
+        titleEn: 'Community Reviews & Ratings | Noor & Bayan Academy',
+        descAr: 'تقييمات النجوم الخمسة واستطلاع الرأي السريع وتعليقات أولياء الأمور ومقترحات تطوير أكاديمية نور وبيان.',
+        descEn: '5-star member ratings, satisfaction poll, real family reviews, and academy development suggestions.',
       },
       '/verify': {
         titleAr: 'التحقق من الشهادات المعتمدة | أكاديمية نور وبيان',
@@ -364,6 +380,27 @@ function RouterContent() {
       </Suspense>
     );
   }
+  if (activeGameSlug === 'mental-math') {
+    return (
+      <Suspense fallback={gameFallback}>
+        <MentalMathGame onExit={exitGame} />
+      </Suspense>
+    );
+  }
+  if (activeGameSlug === 'word-builder') {
+    return (
+      <Suspense fallback={gameFallback}>
+        <WordBuilderGame onExit={exitGame} />
+      </Suspense>
+    );
+  }
+  if (activeGameSlug === 'english-vocab') {
+    return (
+      <Suspense fallback={gameFallback}>
+        <EnglishVocabGame onExit={exitGame} />
+      </Suspense>
+    );
+  }
 
   // Dashboard Route Guard
   if (path.startsWith('/dashboard')) {
@@ -428,6 +465,7 @@ function RouterContent() {
     '/teachers',
     '/honor-roll',
     '/games',
+    '/community',
     '/levels',
     '/placement',
     '/apply',
@@ -497,6 +535,10 @@ function RouterContent() {
 
       {path === '/games' && (
         <GamesHubPage overview={overview} onLaunchGame={launchGame} />
+      )}
+
+      {path === '/community' && (
+        <CommunityPage onNavigate={navigate} />
       )}
 
       {path === '/levels' && <LevelsPage overview={overview} onNavigate={navigate} />}

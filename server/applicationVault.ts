@@ -138,6 +138,25 @@ export interface PollResponseRecord {
   created_at: string;
 }
 
+export interface SiteSettingsRecord {
+  show_strip: boolean;
+  show_students: boolean;
+  show_teachers: boolean;
+  show_courses: boolean;
+  show_lessons: boolean;
+  updated_at: string;
+  updated_by?: string;
+}
+
+export const DEFAULT_SITE_SETTINGS: SiteSettingsRecord = {
+  show_strip: true,
+  show_students: true,
+  show_teachers: true,
+  show_courses: true,
+  show_lessons: true,
+  updated_at: '',
+};
+
 export const COURSE_COVERS_BUCKET = 'course-covers';
 export const STUDENT_PHOTOS_BUCKET = 'student-photos';
 
@@ -156,6 +175,7 @@ let studentPhotoMetasCache: { value: Map<number, StudentPhotoMetaRecord>; expire
 let studentPrivacyMetasCache: { value: Map<number, StudentPrivacyRecord>; expiresAt: number } | null = null;
 let studentCodeAuthsCache: { value: Map<number, StudentCodeAuthRecord>; expiresAt: number } | null = null;
 let honorRollCache: { value: HonorRollRecord[]; expiresAt: number } | null = null;
+let siteSettingsCache: { value: SiteSettingsRecord; expiresAt: number } | null = null;
 const singleCourseMetaCache = new Map<number, { value: CourseMetaRecord | null; expiresAt: number }>();
 const singleLessonMetaCache = new Map<number, { value: LessonMetaRecord | null; expiresAt: number }>();
 const singleStudentPhotoMetaCache = new Map<number, { value: StudentPhotoMetaRecord | null; expiresAt: number }>();
@@ -954,4 +974,33 @@ export async function deleteStudentPrivacy(sb: SupabaseClient, studentId: number
 
 export async function savePollResponse(sb: SupabaseClient, record: PollResponseRecord): Promise<void> {
   await writeJsonToVault(sb, `poll-responses/${record.id}.json`, record);
+}
+
+export function normalizeSiteSettings(raw: Partial<SiteSettingsRecord> | null | undefined): SiteSettingsRecord {
+  return {
+    show_strip: raw?.show_strip !== false,
+    show_students: raw?.show_students !== false,
+    show_teachers: raw?.show_teachers !== false,
+    show_courses: raw?.show_courses !== false,
+    show_lessons: raw?.show_lessons !== false,
+    updated_at: typeof raw?.updated_at === 'string' ? raw.updated_at : '',
+    updated_by: typeof raw?.updated_by === 'string' ? raw.updated_by : undefined,
+  };
+}
+
+export async function getSiteSettings(sb: SupabaseClient): Promise<SiteSettingsRecord> {
+  if (siteSettingsCache && Date.now() < siteSettingsCache.expiresAt) {
+    return siteSettingsCache.value;
+  }
+  const raw = await readJsonFromVault<SiteSettingsRecord>(sb, 'site-settings/public-stats.json');
+  const normalized = normalizeSiteSettings(raw);
+  siteSettingsCache = { value: normalized, expiresAt: Date.now() + VAULT_CACHE_TTL_MS };
+  return normalized;
+}
+
+export async function saveSiteSettings(sb: SupabaseClient, record: SiteSettingsRecord): Promise<SiteSettingsRecord> {
+  const normalized = normalizeSiteSettings(record);
+  await writeJsonToVault(sb, 'site-settings/public-stats.json', normalized);
+  siteSettingsCache = { value: normalized, expiresAt: Date.now() + VAULT_CACHE_TTL_MS };
+  return normalized;
 }

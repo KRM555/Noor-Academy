@@ -65,7 +65,7 @@ export function CoursesPage({
         <>
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             {pagedCourses.map((c) => (
-            <Card key={c.id} className="overflow-hidden flex flex-col justify-between">
+            <Card key={c.id} className="overflow-hidden h-full flex flex-col justify-between">
               <div>
                 <div className="aspect-[16/10] bg-[#F2EFE6] dark:bg-[#13284A]">
                   <ResilientImage
@@ -84,8 +84,8 @@ export function CoursesPage({
                       .join(' · ')}
                     {c.co_teacher_names_ar && c.co_teacher_names_ar.length > 0 && ` (+${c.co_teacher_names_ar.length})`}
                   </div>
-                  <h2 className="text-lg font-bold">{tField(c as unknown as Record<string, unknown>, 'title', lang)}</h2>
-                  <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-line">
+                  <h2 className="text-lg font-bold line-clamp-1">{tField(c as unknown as Record<string, unknown>, 'title', lang)}</h2>
+                  <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed line-clamp-3 min-h-[4.25rem]">
                     {tField(c as unknown as Record<string, unknown>, 'description', lang)}
                   </p>
                 </div>
@@ -165,26 +165,31 @@ export function CourseDetailPage({
       </button>
 
       <Card className="overflow-hidden">
-        <div className="grid grid-cols-1 md:grid-cols-12">
-          <div className="md:col-span-5 aspect-[16/10] md:aspect-auto bg-[#F2EFE6] dark:bg-[#13284A]">
-            <ResilientImage
-              src={getCourseImageUrl(course.title_ar, course.cover_url)}
-              alt={tField(course as unknown as Record<string, unknown>, 'title', lang)}
-              className="w-full h-full object-cover"
-            />
-          </div>
-          <div className="md:col-span-7 p-6 sm:p-8 space-y-5">
-            <div className="text-xs font-semibold text-[#0F766E] dark:text-[#2DD4BF]">
-              {tField(course as unknown as Record<string, unknown>, 'level_name', lang)}
-              {' · '}
-              {course.age_range}
+        <div className="grid grid-cols-1 lg:grid-cols-12 items-center">
+          <div className="lg:col-span-6 p-4 sm:p-6 bg-[#FAF8F3] dark:bg-[#13284A] flex items-center justify-center border-b lg:border-b-0 lg:border-e border-[#EFEAD8] dark:border-[#1D355B]">
+            <div className="w-full rounded-xl overflow-hidden border border-[#E5DEC9] dark:border-[#233C63] bg-white dark:bg-[#091529]">
+              <ResilientImage
+                src={getCourseImageUrl(course.title_ar, course.cover_url)}
+                alt={tField(course as unknown as Record<string, unknown>, 'title', lang)}
+                className="w-full h-auto max-h-[380px] object-contain mx-auto block"
+              />
             </div>
-            <h1 className="text-2xl sm:text-3xl font-extrabold">
-              {tField(course as unknown as Record<string, unknown>, 'title', lang)}
-            </h1>
-            <p className="text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-line">
-              {tField(course as unknown as Record<string, unknown>, 'description', lang)}
-            </p>
+          </div>
+
+          <div className="lg:col-span-6 p-6 sm:p-8 flex flex-col justify-between space-y-5">
+            <div className="space-y-3">
+              <div className="text-xs font-semibold text-[#0F766E] dark:text-[#2DD4BF]">
+                {[tField(course as unknown as Record<string, unknown>, 'level_name', lang), course.age_range]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </div>
+              <h1 className="text-2xl sm:text-3xl font-extrabold">
+                {tField(course as unknown as Record<string, unknown>, 'title', lang)}
+              </h1>
+              <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed line-clamp-3">
+                {tField(course as unknown as Record<string, unknown>, 'description', lang)}
+              </p>
+            </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4 border-t border-[#EFEAD8] dark:border-[#1D355B] text-sm">
               <div>
@@ -211,10 +216,37 @@ export function CourseDetailPage({
               </div>
             </div>
 
-            <PrimaryButton onClick={() => onApplyCourse(course.id)}>
-              {lang === 'ar' ? 'قدّم في هذه الحلقة الآن' : 'Apply for This Circle'}
-            </PrimaryButton>
+            <div className="flex flex-wrap gap-3 pt-1">
+              <PrimaryButton onClick={() => onApplyCourse(course.id)}>
+                {lang === 'ar' ? 'قدّم في هذه الحلقة الآن' : 'Apply for This Circle'}
+              </PrimaryButton>
+              <SecondaryButton onClick={onBack}>
+                {lang === 'ar' ? 'تصفح كل الدورات' : 'All Courses'}
+              </SecondaryButton>
+            </div>
           </div>
+        </div>
+      </Card>
+
+      <Card className="p-6 sm:p-8 space-y-4">
+        <div className="flex items-center gap-2 text-[#0F766E] dark:text-[#2DD4BF]">
+          <BookOpen className="w-5 h-5" />
+          <h2 className="text-xl font-extrabold text-[#0F213E] dark:text-[#F8F5EC]">
+            {lang === 'ar' ? 'تفاصيل الدورة ومحتوى المنهج' : 'Course Details & Syllabus'}
+          </h2>
+        </div>
+        <div className="text-sm sm:text-base text-slate-700 dark:text-slate-200 leading-loose whitespace-pre-line max-w-4xl">
+          {tField(course as unknown as Record<string, unknown>, 'description', lang)}
+        </div>
+        <div className="pt-4 border-t border-[#EFEAD8] dark:border-[#1D355B] flex flex-wrap items-center justify-between gap-3">
+          <span className="text-xs text-slate-500 dark:text-slate-400">
+            {lang === 'ar'
+              ? 'يمكنك التسجيل مباشرة أو طلب حصة تجريبية للتعرف على مستوى الطالب.'
+              : 'Apply directly or request a placement assessment to match your level.'}
+          </span>
+          <PrimaryButton onClick={() => onApplyCourse(course.id)}>
+            {lang === 'ar' ? 'قدّم في هذه الحلقة الآن' : 'Apply for This Circle'}
+          </PrimaryButton>
         </div>
       </Card>
 
@@ -674,23 +706,41 @@ export function GamesHubPage({
         </p>
       </div>
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        {(overview?.games || []).map((g) => (
-          <Card key={g.id} className="p-6 flex flex-col justify-between space-y-5">
-            <div className="space-y-2.5">
-              <div className="flex items-center gap-2 text-xs font-bold text-[#0F766E] dark:text-[#2DD4BF]">
-                <Gamepad2 className="w-4 h-4" />
-                <span>{g.category === '3d_explorer' ? '3D WebGL' : '2D Interactive'}</span>
+        {(overview?.games || []).map((g) => {
+          const catLabel =
+            g.category === '3d_explorer'
+              ? lang === 'ar'
+                ? 'تجربة ثلاثية الأبعاد 3D'
+                : '3D WebGL Observatory'
+              : g.category === 'numbers'
+              ? lang === 'ar'
+                ? 'تحدي الحساب الذهني'
+                : 'Mental Math Challenge'
+              : g.category === 'memorization'
+              ? lang === 'ar'
+                ? 'تثبيت وحفظ تفاعلي'
+                : 'Memory & Vocabulary'
+              : lang === 'ar'
+              ? 'تأسيس الحروف والكلمات'
+              : 'Letters & Words 2D';
+          return (
+            <Card key={g.id} className="p-6 flex flex-col justify-between space-y-5 h-full">
+              <div className="space-y-2.5">
+                <div className="flex items-center gap-2 text-xs font-bold text-[#0F766E] dark:text-[#2DD4BF]">
+                  <Gamepad2 className="w-4 h-4" />
+                  <span>{catLabel}</span>
+                </div>
+                <h2 className="text-xl font-bold">{tField(g as unknown as Record<string, unknown>, 'title', lang)}</h2>
+                <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed line-clamp-3 min-h-[4rem]">
+                  {tField(g as unknown as Record<string, unknown>, 'description', lang)}
+                </p>
               </div>
-              <h2 className="text-xl font-bold">{tField(g as unknown as Record<string, unknown>, 'title', lang)}</h2>
-              <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                {tField(g as unknown as Record<string, unknown>, 'description', lang)}
-              </p>
-            </div>
-            <PrimaryButton className="w-full" onClick={() => onLaunchGame(g.slug)}>
-              {lang === 'ar' ? 'ابدأ اللعبة' : 'Launch Game'}
-            </PrimaryButton>
-          </Card>
-        ))}
+              <PrimaryButton className="w-full" onClick={() => onLaunchGame(g.slug)}>
+                {lang === 'ar' ? 'ابدأ اللعبة' : 'Launch Game'}
+              </PrimaryButton>
+            </Card>
+          );
+        })}
       </div>
     </div>
   );

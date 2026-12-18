@@ -46,6 +46,42 @@ class SoundEngine {
   playClick() {
     this.playTone(440, 0.06, 'sine', 0.04);
   }
+
+  speak(text: string, langTag: 'ar-SA' | 'en-US' = 'ar-SA', rate = 0.92) {
+    if (this.muted) return;
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    try {
+      const synth = window.speechSynthesis;
+      synth.cancel();
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.lang = langTag;
+      utterance.rate = rate;
+      const voices = synth.getVoices();
+      const prefix = langTag.slice(0, 2).toLowerCase();
+      const preferred = voices.find((v) => v.lang.toLowerCase().startsWith(prefix));
+      if (preferred) utterance.voice = preferred;
+      synth.speak(utterance);
+    } catch {
+      // Speech synthesis gracefully ignored when unavailable
+    }
+  }
+
+  stopSpeech() {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    try {
+      window.speechSynthesis.cancel();
+    } catch {
+      // ignore
+    }
+  }
 }
 
 export const soundFX = new SoundEngine();
+
+export function speakArabic(text: string, rate = 0.9) {
+  soundFX.speak(text, 'ar-SA', rate);
+}
+
+export function speakEnglish(text: string, rate = 0.92) {
+  soundFX.speak(text, 'en-US', rate);
+}

@@ -1797,7 +1797,7 @@ export function StudentDashboard({
         <h2 className="text-xl font-extrabold">{lang === 'ar' ? 'الألعاب التعليمية وتقدمي' : 'Learning Games & Progress'}</h2>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
           {activeGames.map((g) => (
-            <Card key={g.id} className="p-5 flex flex-col justify-between space-y-4">
+            <Card key={g.id} className="p-5 flex flex-col justify-between space-y-4 h-full">
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-xs font-bold">
                   <span className="inline-flex items-center gap-1 text-[#0F766E] dark:text-[#2DD4BF]">
@@ -1807,7 +1807,9 @@ export function StudentDashboard({
                   <span className="text-[#C98A1E] font-mono-tabular">★ {g.stars || 0} · {g.score || 0}</span>
                 </div>
                 <h3 className="font-bold text-base">{tField(g as unknown as Record<string, unknown>, 'title', lang)}</h3>
-                <p className="text-xs text-slate-600 dark:text-slate-300">{tField(g as unknown as Record<string, unknown>, 'description', lang)}</p>
+                <p className="text-xs text-slate-600 dark:text-slate-300 line-clamp-2 min-h-[2rem]">
+                  {tField(g as unknown as Record<string, unknown>, 'description', lang)}
+                </p>
               </div>
               <PrimaryButton onClick={() => onLaunchGame(g.slug)} className="w-full text-xs whitespace-nowrap">
                 {lang === 'ar' ? 'العب الآن' : 'Play Now'}
