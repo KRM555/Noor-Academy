@@ -1,4 +1,5 @@
 import express, { type Request, type Response, type NextFunction } from 'express';
+import compression from 'compression';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -199,6 +200,7 @@ const parsedTrustProxyHops = Number.parseInt(String(process.env.TRUST_PROXY_HOPS
 const TRUST_PROXY_HOPS = Number.isInteger(parsedTrustProxyHops) && parsedTrustProxyHops >= 0 ? parsedTrustProxyHops : 1;
 app.set('trust proxy', TRUST_PROXY_HOPS);
 app.disable('x-powered-by');
+app.use(compression({ threshold: 1024 }));
 const UPLOAD_JSON_SUFFIXES = ['/upload-material', '/question-file', '/submit-file', '/grade', '/cover', '/photo'];
 const defaultJsonParser = express.json({ limit: '256kb' });
 const inFlightQuizSubmits = new Set<string>();
@@ -1720,7 +1722,7 @@ app.get('/api/health', asyncHandler(async (req, res) => {
 // ============================================================================
 // PUBLIC ROUTES (No Auth Required)
 // ============================================================================
-const DASHBOARD_CACHE_TTL_MS = 30_000;
+const DASHBOARD_CACHE_TTL_MS = 2 * 60_000;
 const ROLE_DASHBOARD_CACHE_MAX_ENTRIES = 2000;
 let overviewCache: { payload: unknown; expiresAt: number } | null = null;
 const courseDetailCache = new Map<number, { payload: unknown; expiresAt: number }>();
@@ -2040,7 +2042,7 @@ app.get('/api/public/overview', asyncHandler(async (_req, res) => {
       content_en: normalizeLegacyDomainText(String(doc.content_en || '')),
     })),
   };
-  overviewCache = { payload, expiresAt: Date.now() + 60_000 };
+  overviewCache = { payload, expiresAt: Date.now() + 5 * 60_000 };
   res.setHeader('Cache-Control', 'no-cache, must-revalidate');
   res.json(payload);
 }));
@@ -8151,9 +8153,9 @@ app.get('/api/admin/admissions', authenticate, requireRole('admin'), asyncHandle
     }
 
     const pageRows = (data || []) as Array<Record<string, unknown>>;
-    const metas = await Promise.all(pageRows.map((ar) => getAdmissionMeta(sb, Number(ar.id))));
+    const admissionMetasMap = pageRows.length > 0 ? await listAdmissionMetas(sb) : new Map();
 
-    const items = pageRows.map((ar, idx) => {
+    const items = pageRows.map((ar) => {
       const c = ar.courses as { title_ar?: string } | null;
       const l = ar.levels as { name_ar?: string } | null;
       const { courses: _c, levels: _l, ...rest } = ar;
@@ -8161,7 +8163,7 @@ app.get('/api/admin/admissions', authenticate, requireRole('admin'), asyncHandle
         ...rest,
         course_title_ar: c?.title_ar ?? null,
         level_name_ar: l?.name_ar ?? null,
-        student_email: metas[idx]?.student_email ?? null,
+        student_email: admissionMetasMap.get(Number(ar.id))?.student_email ?? null,
       };
     });
 

@@ -183,7 +183,12 @@ let vaultCheckedAt = 0;
 let coversBucketCheckedAt = 0;
 let studentPhotosBucketCheckedAt = 0;
 
-const VAULT_CACHE_TTL_MS = 30_000;
+const BUCKET_CHECK_TTL_MS = 30 * 60_000;
+const VAULT_CACHE_TTL_MS = 5 * 60_000;
+let vaultCheckPromise: Promise<void> | null = null;
+let coversBucketCheckPromise: Promise<void> | null = null;
+let studentPhotosBucketCheckPromise: Promise<void> | null = null;
+let admissionMetasInFlight: Promise<Map<number, AdmissionMetaRecord>> | null = null;
 let admissionMetasCache: { value: Map<number, AdmissionMetaRecord>; expiresAt: number } | null = null;
 let teacherAppsCache: { value: TeacherApplicationRecord[]; expiresAt: number } | null = null;
 let guardianReqsCache: { value: GuardianRequestRecord[]; expiresAt: number } | null = null;
@@ -238,48 +243,69 @@ function invalidateHonorRollCache() {
 }
 
 async function ensureApplicationVaultBucket(sb: SupabaseClient): Promise<void> {
-  if (Date.now() - vaultCheckedAt < 60_000) return;
-  const { data: bucket } = await sb.storage.getBucket(APPLICATION_VAULT_BUCKET);
-  if (!bucket) {
-    const { error } = await sb.storage.createBucket(APPLICATION_VAULT_BUCKET, {
-      public: false,
-      fileSizeLimit: 512 * 1024,
+  if (Date.now() - vaultCheckedAt < BUCKET_CHECK_TTL_MS) return;
+  if (!vaultCheckPromise) {
+    vaultCheckPromise = (async () => {
+      const { data: bucket } = await sb.storage.getBucket(APPLICATION_VAULT_BUCKET);
+      if (!bucket) {
+        const { error } = await sb.storage.createBucket(APPLICATION_VAULT_BUCKET, {
+          public: false,
+          fileSizeLimit: 512 * 1024,
+        });
+        if (error && !String(error.message || '').toLowerCase().includes('already exists')) {
+          throw new Error(`Application vault bucket init failed: ${error.message}`);
+        }
+      }
+      vaultCheckedAt = Date.now();
+    })().finally(() => {
+      vaultCheckPromise = null;
     });
-    if (error && !String(error.message || '').toLowerCase().includes('already exists')) {
-      throw new Error(`Application vault bucket init failed: ${error.message}`);
-    }
   }
-  vaultCheckedAt = Date.now();
+  await vaultCheckPromise;
 }
 
 async function ensureCourseCoversBucket(sb: SupabaseClient): Promise<void> {
-  if (Date.now() - coversBucketCheckedAt < 60_000) return;
-  const { data: bucket } = await sb.storage.getBucket(COURSE_COVERS_BUCKET);
-  if (!bucket) {
-    const { error } = await sb.storage.createBucket(COURSE_COVERS_BUCKET, {
-      public: false,
-      fileSizeLimit: 5 * 1024 * 1024,
+  if (Date.now() - coversBucketCheckedAt < BUCKET_CHECK_TTL_MS) return;
+  if (!coversBucketCheckPromise) {
+    coversBucketCheckPromise = (async () => {
+      const { data: bucket } = await sb.storage.getBucket(COURSE_COVERS_BUCKET);
+      if (!bucket) {
+        const { error } = await sb.storage.createBucket(COURSE_COVERS_BUCKET, {
+          public: false,
+          fileSizeLimit: 5 * 1024 * 1024,
+        });
+        if (error && !String(error.message || '').toLowerCase().includes('already exists')) {
+          throw new Error(`Course covers bucket init failed: ${error.message}`);
+        }
+      }
+      coversBucketCheckedAt = Date.now();
+    })().finally(() => {
+      coversBucketCheckPromise = null;
     });
-    if (error && !String(error.message || '').toLowerCase().includes('already exists')) {
-      throw new Error(`Course covers bucket init failed: ${error.message}`);
-    }
   }
-  coversBucketCheckedAt = Date.now();
+  await coversBucketCheckPromise;
 }
 
 async function ensureStudentPhotosBucket(sb: SupabaseClient): Promise<void> {
-  if (Date.now() - studentPhotosBucketCheckedAt < 60_000) return;
-  const { data: bucket } = await sb.storage.getBucket(STUDENT_PHOTOS_BUCKET);
-  if (!bucket) {
-    const { error } = await sb.storage.createBucket(STUDENT_PHOTOS_BUCKET, {
-      public: false,
-      fileSizeLimit: 3 * 1024 * 1024,
+  if (Date.now() - studentPhotosBucketCheckedAt < BUCKET_CHECK_TTL_MS) return;
+  if (!studentPhotosBucketCheckPromise) {
+    studentPhotosBucketCheckPromise = (async () => {
+      const { data: bucket } = await sb.storage.getBucket(STUDENT_PHOTOS_BUCKET);
+      if (!bucket) {
+        const { error } = await sb.storage.createBucket(STUDENT_PHOTOS_BUCKET, {
+          public: false,
+          fileSizeLimit: 3 * 1024 * 1024,
+        });
+        if (error && !String(error.message || '').toLowerCase().includes('already exists')) {
+          throw new Error(`Student photos bucket init failed: ${error.message}`);
+        }
+      }
+      studentPhotosBucketCheckedAt = Date.now();
+    })().finally(() => {
+      studentPhotosBucketCheckPromise = null;
     });
-    if (error && !String(error.message || '').toLowerCase().includes('already exists')) {
-      throw new Error(`Student photos bucket init failed: ${error.message}`);
-    }
   }
-  studentPhotosBucketCheckedAt = Date.now();
+  await studentPhotosBucketCheckPromise;
 }
 
 async function listAllVaultFiles(sb: SupabaseClient, folder: string): Promise<Array<{ name: string }>> {
@@ -339,22 +365,29 @@ export async function listAdmissionMetas(sb: SupabaseClient): Promise<Map<number
   if (admissionMetasCache && Date.now() < admissionMetasCache.expiresAt) {
     return admissionMetasCache.value;
   }
-  const result = new Map<number, AdmissionMetaRecord>();
-  const files = await listAllVaultFiles(sb, 'admissions');
-  if (!files.length) {
-    admissionMetasCache = { value: result, expiresAt: Date.now() + VAULT_CACHE_TTL_MS };
-    return result;
+  if (!admissionMetasInFlight) {
+    admissionMetasInFlight = (async () => {
+      const result = new Map<number, AdmissionMetaRecord>();
+      const files = await listAllVaultFiles(sb, 'admissions');
+      if (!files.length) {
+        admissionMetasCache = { value: result, expiresAt: Date.now() + VAULT_CACHE_TTL_MS };
+        return result;
+      }
+      const rows = await Promise.all(
+        files.map((f) => readJsonFromVault<AdmissionMetaRecord>(sb, `admissions/${f.name}`))
+      );
+      for (const row of rows) {
+        if (row && typeof row.admission_id === 'number') {
+          result.set(row.admission_id, row);
+        }
+      }
+      admissionMetasCache = { value: result, expiresAt: Date.now() + VAULT_CACHE_TTL_MS };
+      return result;
+    })().finally(() => {
+      admissionMetasInFlight = null;
+    });
   }
-  const rows = await Promise.all(
-    files.map((f) => readJsonFromVault<AdmissionMetaRecord>(sb, `admissions/${f.name}`))
-  );
-  for (const row of rows) {
-    if (row && typeof row.admission_id === 'number') {
-      result.set(row.admission_id, row);
-    }
-  }
-  admissionMetasCache = { value: result, expiresAt: Date.now() + VAULT_CACHE_TTL_MS };
-  return result;
+  return admissionMetasInFlight;
 }
 
 export function generateApplicationId(): number {

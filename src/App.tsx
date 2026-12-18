@@ -22,23 +22,50 @@ import { OFFICIAL_SITE_URL } from './lib/siteConfig';
 import type { PublicOverview } from './types';
 import { PublicLayout } from './components/public/PublicLayout';
 import { HomePage } from './pages/public/HomePage';
-import { CommunityPage } from './pages/public/CommunityPage';
-import { VideosPage } from './pages/public/VideosPage';
-import { PlacementTestPage } from './pages/public/PlacementTestPage';
-import { AdmissionPage } from './pages/public/AdmissionPage';
-import {
-  CoursesPage,
-  CourseDetailPage,
-  TeachersPage,
-  TeacherDetailPage,
-  LevelsPage,
-  VerifyCertificatePage,
-  GamesHubPage,
-  HonorRollPage,
-  InfoStaticPage,
-} from './pages/public/PublicSubpages';
-import { LoginPage } from './pages/auth/LoginPage';
 import { DashboardShell, type NavTab } from './components/dashboard/DashboardShell';
+
+const CommunityPage = lazy(() =>
+  import('./pages/public/CommunityPage').then((m) => ({ default: m.CommunityPage }))
+);
+const VideosPage = lazy(() =>
+  import('./pages/public/VideosPage').then((m) => ({ default: m.VideosPage }))
+);
+const PlacementTestPage = lazy(() =>
+  import('./pages/public/PlacementTestPage').then((m) => ({ default: m.PlacementTestPage }))
+);
+const AdmissionPage = lazy(() =>
+  import('./pages/public/AdmissionPage').then((m) => ({ default: m.AdmissionPage }))
+);
+const CoursesPage = lazy(() =>
+  import('./pages/public/PublicSubpages').then((m) => ({ default: m.CoursesPage }))
+);
+const CourseDetailPage = lazy(() =>
+  import('./pages/public/PublicSubpages').then((m) => ({ default: m.CourseDetailPage }))
+);
+const TeachersPage = lazy(() =>
+  import('./pages/public/PublicSubpages').then((m) => ({ default: m.TeachersPage }))
+);
+const TeacherDetailPage = lazy(() =>
+  import('./pages/public/PublicSubpages').then((m) => ({ default: m.TeacherDetailPage }))
+);
+const LevelsPage = lazy(() =>
+  import('./pages/public/PublicSubpages').then((m) => ({ default: m.LevelsPage }))
+);
+const VerifyCertificatePage = lazy(() =>
+  import('./pages/public/PublicSubpages').then((m) => ({ default: m.VerifyCertificatePage }))
+);
+const GamesHubPage = lazy(() =>
+  import('./pages/public/PublicSubpages').then((m) => ({ default: m.GamesHubPage }))
+);
+const HonorRollPage = lazy(() =>
+  import('./pages/public/PublicSubpages').then((m) => ({ default: m.HonorRollPage }))
+);
+const InfoStaticPage = lazy(() =>
+  import('./pages/public/PublicSubpages').then((m) => ({ default: m.InfoStaticPage }))
+);
+const LoginPage = lazy(() =>
+  import('./pages/auth/LoginPage').then((m) => ({ default: m.LoginPage }))
+);
 import { LoadingState } from './components/ui/CommonUI';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 
@@ -503,6 +530,7 @@ function RouterContent() {
         />
       )}
 
+      <Suspense fallback={<LoadingState />}>
       {path === '/courses' && (
         <CoursesPage
           courses={overview?.courses || []}
@@ -607,6 +635,7 @@ function RouterContent() {
           onNavigateAdmission={() => navigate('/apply')}
         />
       )}
+      </Suspense>
 
       {!isKnownPublicRoute && (
         <div className="max-w-xl mx-auto px-4 py-16 text-center space-y-5">

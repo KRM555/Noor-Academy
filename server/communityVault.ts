@@ -120,24 +120,34 @@ const DEFAULT_PLACEMENT_CONFIG: PlacementTestConfig = {
   updated_at: new Date().toISOString(),
 };
 
+const BUCKET_CHECK_TTL_MS = 30 * 60_000;
+const COMMUNITY_CACHE_TTL_MS = 5 * 60_000;
 let bucketEnsuredAt = 0;
+let bucketEnsurePromise: Promise<void> | null = null;
 let commentsCache: { data: CommunityCommentRecord[]; expiresAt: number } | null = null;
 let suggestionsCache: { data: AcademySuggestionRecord[]; expiresAt: number } | null = null;
 let placementCache: { data: PlacementTestConfig; expiresAt: number } | null = null;
 
 async function ensureBucket(sb: SupabaseClient): Promise<void> {
-  if (Date.now() - bucketEnsuredAt < 60_000) return;
-  const { data: bucket } = await sb.storage.getBucket(APPLICATION_VAULT_BUCKET);
-  if (!bucket) {
-    const { error } = await sb.storage.createBucket(APPLICATION_VAULT_BUCKET, {
-      public: false,
-      fileSizeLimit: 512 * 1024,
+  if (Date.now() - bucketEnsuredAt < BUCKET_CHECK_TTL_MS) return;
+  if (!bucketEnsurePromise) {
+    bucketEnsurePromise = (async () => {
+      const { data: bucket } = await sb.storage.getBucket(APPLICATION_VAULT_BUCKET);
+      if (!bucket) {
+        const { error } = await sb.storage.createBucket(APPLICATION_VAULT_BUCKET, {
+          public: false,
+          fileSizeLimit: 512 * 1024,
+        });
+        if (error && !String(error.message || '').toLowerCase().includes('already exists')) {
+          throw new Error(`Vault bucket init failed: ${error.message}`);
+        }
+      }
+      bucketEnsuredAt = Date.now();
+    })().finally(() => {
+      bucketEnsurePromise = null;
     });
-    if (error && !String(error.message || '').toLowerCase().includes('already exists')) {
-      throw new Error(`Vault bucket init failed: ${error.message}`);
-    }
   }
-  bucketEnsuredAt = Date.now();
+  await bucketEnsurePromise;
 }
 
 async function listJsonFiles(sb: SupabaseClient, folder: string): Promise<string[]> {
@@ -207,7 +217,7 @@ export async function listAllComments(sb: SupabaseClient): Promise<CommunityComm
   const clean = items
     .filter((x): x is CommunityCommentRecord => Boolean(x && x.id))
     .sort((a, b) => b.created_at.localeCompare(a.created_at));
-  commentsCache = { data: clean, expiresAt: Date.now() + 20_000 };
+  commentsCache = { data: clean, expiresAt: Date.now() + COMMUNITY_CACHE_TTL_MS };
   return clean;
 }
 
@@ -266,7 +276,7 @@ export async function listAllSuggestions(sb: SupabaseClient): Promise<AcademySug
       if (voteDiff !== 0) return voteDiff;
       return b.created_at.localeCompare(a.created_at);
     });
-  suggestionsCache = { data: clean, expiresAt: Date.now() + 20_000 };
+  suggestionsCache = { data: clean, expiresAt: Date.now() + COMMUNITY_CACHE_TTL_MS };
   return clean;
 }
 
@@ -320,7 +330,7 @@ export async function getPlacementTestConfig(sb: SupabaseClient): Promise<Placem
     saved && Array.isArray(saved.questions) && saved.questions.length > 0
       ? saved
       : DEFAULT_PLACEMENT_CONFIG;
-  placementCache = { data: resolved, expiresAt: Date.now() + 60_000 };
+  placementCache = { data: resolved, expiresAt: Date.now() + COMMUNITY_CACHE_TTL_MS };
   return resolved;
 }
 
@@ -330,7 +340,7 @@ export async function savePlacementTestConfig(sb: SupabaseClient, config: Placem
     updated_at: new Date().toISOString(),
   };
   await writeJson(sb, 'community/placement-test.json', next);
-  placementCache = { data: next, expiresAt: Date.now() + 60_000 };
+  placementCache = { data: next, expiresAt: Date.now() + COMMUNITY_CACHE_TTL_MS };
   return next;
 }
 

@@ -1282,21 +1282,34 @@ export function AdminDashboard({
     enabled: activeTab === 'students' && studentsSubTab === 'honors',
   });
 
+
+
   const loadData = useCallback(() => {
-    void qc.invalidateQueries({ queryKey: queryKeys.adminSummary(user?.id) });
+    const refreshSummary = activeTab !== 'settings' || settingsSubTab !== 'site';
+    if (refreshSummary) {
+      void qc.invalidateQueries({ queryKey: queryKeys.adminSummary(user?.id) });
+    }
     switch (activeTab) {
       case 'students':
-        void qc.invalidateQueries({ queryKey: queryKeys.adminList('students') });
-        void qc.invalidateQueries({ queryKey: queryKeys.adminList('enrollments') });
-        void qc.invalidateQueries({ queryKey: queryKeys.adminHonorRoll });
+        if (studentsSubTab === 'honors') {
+          void qc.invalidateQueries({ queryKey: queryKeys.adminHonorRoll });
+        } else {
+          void qc.invalidateQueries({ queryKey: queryKeys.adminList('students') });
+          void qc.invalidateQueries({ queryKey: queryKeys.adminList('enrollments') });
+        }
         break;
       case 'teachers':
-        void qc.invalidateQueries({ queryKey: queryKeys.adminList('teachers') });
-        void qc.invalidateQueries({ queryKey: queryKeys.adminList('payroll') });
+        if (teachersSubTab === 'payroll') {
+          void qc.invalidateQueries({ queryKey: queryKeys.adminList('payroll') });
+        } else {
+          void qc.invalidateQueries({ queryKey: queryKeys.adminList('teachers') });
+        }
         break;
       case 'courses':
         if (coursesSubTab === 'videos') {
           void qc.invalidateQueries({ queryKey: queryKeys.adminVideos });
+        } else if (coursesSubTab === 'games') {
+          void qc.invalidateQueries({ queryKey: queryKeys.adminSummary(user?.id) });
         } else if (selectedCourseId !== null) {
           void qc.invalidateQueries({ queryKey: queryKeys.adminCourseWorkspace(selectedCourseId) });
           void qc.invalidateQueries({ queryKey: queryKeys.adminList('courses'), refetchType: 'none' });
@@ -1315,25 +1328,48 @@ export function AdminDashboard({
         void qc.invalidateQueries({ queryKey: queryKeys.adminList('profiles'), refetchType: 'none' });
         break;
       case 'announcements':
-        void qc.invalidateQueries({ queryKey: queryKeys.adminList('announcements') });
-        void qc.invalidateQueries({ queryKey: queryKeys.adminCommunity });
+        if (announcementsSubTab === 'community') {
+          void qc.invalidateQueries({ queryKey: queryKeys.adminCommunity });
+        } else {
+          void qc.invalidateQueries({ queryKey: queryKeys.adminList('announcements') });
+        }
         break;
       case 'exams':
-        void qc.invalidateQueries({ queryKey: queryKeys.adminList('exams') });
-        void qc.invalidateQueries({ queryKey: queryKeys.adminList('certificates') });
+        if (examsSubTab === 'certificates') {
+          void qc.invalidateQueries({ queryKey: queryKeys.adminList('certificates') });
+        } else if (examsSubTab === 'center') {
+          void qc.invalidateQueries({ queryKey: queryKeys.adminList('exams') });
+        }
         break;
       case 'settings':
-        void qc.invalidateQueries({ queryKey: queryKeys.adminList('profiles') });
-        void qc.invalidateQueries({ queryKey: queryKeys.adminList('audit-logs') });
-        void qc.invalidateQueries({ queryKey: queryKeys.adminSiteSettings });
-        void qc.invalidateQueries({ queryKey: queryKeys.adminList('students'), refetchType: 'none' });
-        void qc.invalidateQueries({ queryKey: queryKeys.adminList('teachers'), refetchType: 'none' });
+        if (settingsSubTab === 'users') {
+          void qc.invalidateQueries({ queryKey: queryKeys.adminList('profiles') });
+          void qc.invalidateQueries({ queryKey: queryKeys.adminList('students'), refetchType: 'none' });
+          void qc.invalidateQueries({ queryKey: queryKeys.adminList('teachers'), refetchType: 'none' });
+        } else if (settingsSubTab === 'audit') {
+          void qc.invalidateQueries({ queryKey: queryKeys.adminList('audit-logs') });
+        } else if (settingsSubTab === 'site') {
+          void qc.invalidateQueries({ queryKey: queryKeys.adminSiteSettings });
+        } else if (settingsSubTab === 'legal') {
+          void qc.invalidateQueries({ queryKey: queryKeys.adminSummary(user?.id) });
+        }
         break;
       default:
         break;
     }
     void qc.invalidateQueries({ queryKey: queryKeys.publicOverview, refetchType: 'none' });
-  }, [qc, user?.id, activeTab, coursesSubTab, selectedCourseId]);
+  }, [
+    qc,
+    user?.id,
+    activeTab,
+    studentsSubTab,
+    teachersSubTab,
+    coursesSubTab,
+    examsSubTab,
+    announcementsSubTab,
+    settingsSubTab,
+    selectedCourseId,
+  ]);
 
   const fetchLaunchStatus = useCallback(() => {
     void qc.invalidateQueries({ queryKey: queryKeys.adminLaunchStatus });
