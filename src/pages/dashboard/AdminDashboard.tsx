@@ -58,6 +58,7 @@ import {
   Megaphone,
   GraduationCap,
   ArrowLeft,
+  Clock,
 } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import { ApiError, apiFetch } from '../../lib/api';
@@ -132,6 +133,106 @@ function exportCsv(filename: string, headers: string[], rows: Array<Array<string
   a.click();
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
+}
+
+interface ArrivalTimestampInfo {
+  dateLabel: string;
+  timeLabel: string;
+  relative: string;
+  csvLabel: string;
+  isOverdue: boolean;
+}
+
+function formatArrivalTimestamp(raw: string | null | undefined, lang: 'ar' | 'en'): ArrivalTimestampInfo | null {
+  if (!raw) return null;
+  const normalized = String(raw).trim().replace(' ', 'T');
+  const date = new Date(normalized);
+  if (Number.isNaN(date.getTime())) return null;
+
+  const locale = lang === 'ar' ? 'ar-EG-u-nu-latn' : 'en-US';
+  const dateLabel = new Intl.DateTimeFormat(locale, {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(date);
+  const timeLabel = new Intl.DateTimeFormat(locale, {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+  }).format(date);
+
+  const diffMs = Math.max(0, Date.now() - date.getTime());
+  const diffMin = Math.floor(diffMs / 60000);
+  const diffHours = Math.floor(diffMs / 3600000);
+  const diffDays = Math.floor(diffMs / 86400000);
+
+  let relative = '';
+  if (lang === 'ar') {
+    if (diffMin < 1) relative = 'الآن';
+    else if (diffMin === 1) relative = 'منذ دقيقة';
+    else if (diffMin === 2) relative = 'منذ دقيقتين';
+    else if (diffMin <= 10) relative = `منذ ${diffMin} دقائق`;
+    else if (diffMin < 60) relative = `منذ ${diffMin} دقيقة`;
+    else if (diffHours === 1) relative = 'منذ ساعة';
+    else if (diffHours === 2) relative = 'منذ ساعتين';
+    else if (diffHours <= 10) relative = `منذ ${diffHours} ساعات`;
+    else if (diffHours < 24) relative = `منذ ${diffHours} ساعة`;
+    else if (diffDays === 1) relative = 'أمس';
+    else if (diffDays === 2) relative = 'منذ يومين';
+    else if (diffDays <= 10) relative = `منذ ${diffDays} أيام`;
+    else relative = `منذ ${diffDays} يوم`;
+  } else {
+    if (diffMin < 1) relative = 'Just now';
+    else if (diffMin < 60) relative = `${diffMin}m ago`;
+    else if (diffHours < 24) relative = `${diffHours}h ago`;
+    else if (diffDays === 1) relative = 'Yesterday';
+    else relative = `${diffDays}d ago`;
+  }
+
+  return {
+    dateLabel,
+    timeLabel,
+    relative,
+    csvLabel: `${dateLabel} ${timeLabel}`,
+    isOverdue: diffMs >= 24 * 60 * 60 * 1000,
+  };
+}
+
+function ArrivalTimeCell({
+  createdAt,
+  status,
+  lang,
+}: {
+  createdAt: string | null | undefined;
+  status: string;
+  lang: 'ar' | 'en';
+}) {
+  const info = formatArrivalTimestamp(createdAt, lang);
+  if (!info) return <span className="text-slate-400 text-xs">—</span>;
+  const overduePending = info.isOverdue && status === 'pending';
+  return (
+    <div className="text-xs whitespace-nowrap space-y-0.5">
+      <div className="font-mono-tabular font-semibold text-slate-800 dark:text-slate-100">
+        {info.dateLabel} · {info.timeLabel}
+      </div>
+      <div
+        className={`inline-flex items-center gap-1 text-[11px] ${
+          overduePending
+            ? 'font-bold text-amber-700 dark:text-amber-400'
+            : 'text-slate-500 dark:text-slate-400'
+        }`}
+      >
+        <Clock className="w-3 h-3 shrink-0" />
+        <span>
+          {overduePending
+            ? lang === 'ar'
+              ? `متأخر · ${info.relative}`
+              : `Overdue · ${info.relative}`
+            : info.relative}
+        </span>
+      </div>
+    </div>
+  );
 }
 
 interface AdminLevelItem {
@@ -293,6 +394,7 @@ interface AdminAdmissionItem {
   course_title_ar: string | null;
   level_name_ar: string | null;
   status: string;
+  created_at?: string;
 }
 
 interface AdminGuardianRequestItem {
@@ -5097,8 +5199,18 @@ export function AdminDashboard({
             onClick={() =>
               exportCsv(
                 'admissions.csv',
-                ['Student', 'Age', 'Student Email', 'Guardian', 'Guardian Email', 'Guardian Phone', 'Course', 'Status'],
-                admissionItems.map((r) => [r.student_name, r.student_age, r.student_email || '', r.guardian_name, r.guardian_email, r.guardian_phone, r.course_title_ar, r.status])
+                ['Student', 'Age', 'Student Email', 'Guardian', 'Guardian Email', 'Guardian Phone', 'Course', 'Status', 'Submitted At'],
+                admissionItems.map((r) => [
+                  r.student_name,
+                  r.student_age,
+                  r.student_email || '',
+                  r.guardian_name,
+                  r.guardian_email,
+                  r.guardian_phone,
+                  r.course_title_ar,
+                  r.status,
+                  formatArrivalTimestamp(r.created_at, lang)?.csvLabel || '',
+                ])
               )
             }
           >
@@ -5180,6 +5292,11 @@ export function AdminDashboard({
                   ),
                 },
                 { key: 'course', header: lang === 'ar' ? 'الحلقة' : 'Preferred Course', render: (r) => r.course_title_ar || '—' },
+                {
+                  key: 'arrived_at',
+                  header: lang === 'ar' ? 'تاريخ ووقت الوصول' : 'Submitted At',
+                  render: (r) => <ArrivalTimeCell createdAt={r.created_at} status={r.status} lang={lang} />,
+                },
                 { key: 'status', header: lang === 'ar' ? 'الحالة' : 'Status', render: (r) => r.status },
                 {
                   key: 'act',
@@ -5247,6 +5364,11 @@ export function AdminDashboard({
                       <div className="font-mono-tabular text-[#C98A1E] font-bold">{r.student_code}</div>
                     </div>
                   ),
+                },
+                {
+                  key: 'arrived_at',
+                  header: lang === 'ar' ? 'تاريخ ووقت الوصول' : 'Submitted At',
+                  render: (r) => <ArrivalTimeCell createdAt={r.created_at} status={r.status} lang={lang} />,
                 },
                 { key: 'status', header: lang === 'ar' ? 'الحالة' : 'Status', render: (r) => r.status },
                 {
